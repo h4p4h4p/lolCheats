@@ -1,11 +1,16 @@
 package com.potassium.module;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 public class ModuleManager {
 
     private final List<Module> modules = new ArrayList<>();
+    /** Lower-cased name to module, so lookups from per-frame HUD and GUI code stay O(1). */
+    private final Map<String, Module> byName = new HashMap<>();
 
     public ModuleManager() {
         modules.add(new Speed());
@@ -61,6 +66,9 @@ public class ModuleManager {
         modules.add(new AutoReconnect());
         modules.add(new AntiAFK());
         modules.add(new LocalConfigs());
+        for (Module module : modules) {
+            byName.put(module.getName().toLowerCase(Locale.ROOT), module);
+        }
     }
 
     public List<Module> getModules() {
@@ -76,10 +84,8 @@ public class ModuleManager {
     }
 
     public Module getModule(String name) {
-        for (Module module : modules) {
-            if (module.getName().equalsIgnoreCase(name)) return module;
-        }
-        return null;
+        if (name == null) return null;
+        return byName.get(name.toLowerCase(Locale.ROOT));
     }
 
     public List<Module> getEnabledModules() {

@@ -41,6 +41,19 @@ public class FlagDetector extends Module {
     private final PacketBus.Listener listener = event -> {
         if (!isEnabled() || !movementSetting.getValue()) return;
         if (!(event.packet() instanceof S08PacketPlayerPosLook)) return;
+
+        // A spawn, portal or /tp moves the player across the world; counting those as
+        // setbacks made the counter and the chat line meaningless. A real correction moves
+        // the player by at most a step or two.
+        S08PacketPlayerPosLook packet = (S08PacketPlayerPosLook) event.packet();
+        EntityPlayerSP player = mc.thePlayer;
+        if (player != null) {
+            double dx = packet.getX() - player.posX;
+            double dy = packet.getY() - player.posY;
+            double dz = packet.getZ() - player.posZ;
+            if (dx * dx + dy * dy + dz * dz > 64.0D) return;
+        }
+
         movementFlags++;
         if (chatSetting.getValue()) {
             CommandManager.sendMessage("§7[§fFlagDetector§7] §cMovement mitigation §7(" + movementFlags + ")");

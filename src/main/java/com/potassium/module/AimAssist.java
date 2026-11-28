@@ -33,6 +33,8 @@ import java.util.Random;
  */
 public class AimAssist extends Module {
 
+    private static final String TARGETS_GROUP = "Targets";
+
     private final SliderSetting rangeSetting = new SliderSetting("Range", 4.5, 1.0, 6.0, 0.1);
     private final SliderSetting fovSetting = new SliderSetting("FOV", 90, 1, 360, 1);
     private final SliderSetting xSmoothSetting = new SliderSetting("X Smooth", 30, 0, 100, 1);
@@ -63,6 +65,12 @@ public class AimAssist extends Module {
         settings.add(hostileSetting);
         settings.add(invisiblesSetting);
         settings.add(wallCheckSetting);
+        // The four filters sit next to each other, so the GUI folds them into one dropdown
+        // instead of four top-level rows.
+        playersSetting.setGroup(TARGETS_GROUP);
+        passiveSetting.setGroup(TARGETS_GROUP);
+        hostileSetting.setGroup(TARGETS_GROUP);
+        invisiblesSetting.setGroup(TARGETS_GROUP);
         MinecraftForge.EVENT_BUS.register(this);
     }
 

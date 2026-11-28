@@ -40,6 +40,9 @@ public class HUD extends Module {
     private final BooleanSetting keybindViewerSetting = new BooleanSetting("Keybind Viewer", false);
     private final BooleanSetting fpsCounterSetting = new BooleanSetting("FPS Counter", false);
     private final BooleanSetting bpsCounterSetting = new BooleanSetting("BPS Counter", false);
+    private final BooleanSetting armorSetting = new BooleanSetting("Armor", false);
+    private final BooleanSetting potionsSetting = new BooleanSetting("Potions", false);
+    private final BooleanSetting keystrokesSetting = new BooleanSetting("Keystrokes", false);
     private final ModeSetting panelModeSetting = new ModeSetting("Background",
             new String[]{PANEL_MODE_PANEL, PANEL_MODE_REGULAR}, 0);
     private final SliderSetting bgDimSetting = new SliderSetting("BG Dim", 60, 0, 100, 5);
@@ -59,6 +62,9 @@ public class HUD extends Module {
         settings.add(keybindViewerSetting);
         settings.add(fpsCounterSetting);
         settings.add(bpsCounterSetting);
+        settings.add(armorSetting);
+        settings.add(potionsSetting);
+        settings.add(keystrokesSetting);
         settings.add(panelModeSetting);
         settings.add(bgDimSetting);
         settings.add(persistLayoutSetting);
@@ -134,6 +140,18 @@ public class HUD extends Module {
 
     public boolean shouldShowBps() {
         return bpsCounterSetting.getValue();
+    }
+
+    public boolean shouldShowArmor() {
+        return armorSetting.getValue();
+    }
+
+    public boolean shouldShowPotions() {
+        return potionsSetting.getValue();
+    }
+
+    public boolean shouldShowKeystrokes() {
+        return keystrokesSetting.getValue();
     }
 
     /**

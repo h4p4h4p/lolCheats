@@ -39,6 +39,9 @@ public class HudManager {
     private final ScaffoldBlocksHudElement scaffoldBlocks = new ScaffoldBlocksHudElement();
     private final TargetHudElement targetHud = new TargetHudElement();
     private final BlinkTextHudElement blinkText = new BlinkTextHudElement();
+    private final ArmorHudElement armor = new ArmorHudElement();
+    private final PotionsHudElement potions = new PotionsHudElement();
+    private final KeystrokesHudElement keystrokes = new KeystrokesHudElement();
     private final List<TextHudElement> texts = new ArrayList<>();
     private final List<HudElement> elements = new ArrayList<>();
 
@@ -61,6 +64,9 @@ public class HudManager {
         elements.add(fps);
         elements.add(bps);
         elements.add(scaffoldBlocks);
+        elements.add(armor);
+        elements.add(potions);
+        elements.add(keystrokes);
         elements.add(targetHud);
         elements.add(blinkText);
         MinecraftForge.EVENT_BUS.register(this);
@@ -96,6 +102,18 @@ public class HudManager {
 
     public BlinkTextHudElement getBlinkText() {
         return blinkText;
+    }
+
+    public ArmorHudElement getArmor() {
+        return armor;
+    }
+
+    public PotionsHudElement getPotions() {
+        return potions;
+    }
+
+    public KeystrokesHudElement getKeystrokes() {
+        return keystrokes;
     }
 
     public List<TextHudElement> getTexts() {

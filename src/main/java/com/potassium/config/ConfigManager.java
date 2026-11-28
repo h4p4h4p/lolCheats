@@ -107,6 +107,12 @@ public class ConfigManager {
         }
         lines.add("Hud.blinkText.x=" + hud.getBlinkText().getStoredX());
         lines.add("Hud.blinkText.y=" + hud.getBlinkText().getStoredY());
+        lines.add("Hud.armor.x=" + hud.getArmor().getStoredX());
+        lines.add("Hud.armor.y=" + hud.getArmor().getStoredY());
+        lines.add("Hud.potions.x=" + hud.getPotions().getStoredX());
+        lines.add("Hud.potions.y=" + hud.getPotions().getStoredY());
+        lines.add("Hud.keystrokes.x=" + hud.getKeystrokes().getStoredX());
+        lines.add("Hud.keystrokes.y=" + hud.getKeystrokes().getStoredY());
         lines.add("Hud.textCount=" + hud.getTexts().size());
         for (int i = 0; i < hud.getTexts().size(); i++) {
             TextHudElement text = hud.getTexts().get(i);
@@ -145,6 +151,12 @@ public class ConfigManager {
                 hud.getScaffoldBlocks().getX()));
         hud.getScaffoldBlocks().setY(intValue(values, "Hud.scaffoldBlocks.y",
                 hud.getScaffoldBlocks().getY()));
+        hud.getArmor().setX(intValue(values, "Hud.armor.x", hud.getArmor().getX()));
+        hud.getArmor().setY(intValue(values, "Hud.armor.y", hud.getArmor().getY()));
+        hud.getPotions().setX(intValue(values, "Hud.potions.x", hud.getPotions().getX()));
+        hud.getPotions().setY(intValue(values, "Hud.potions.y", hud.getPotions().getY()));
+        hud.getKeystrokes().setX(intValue(values, "Hud.keystrokes.x", hud.getKeystrokes().getX()));
+        hud.getKeystrokes().setY(intValue(values, "Hud.keystrokes.y", hud.getKeystrokes().getY()));
         if (values.containsKey("Hud.targetHud.x")) {
             hud.getTargetHud().setX(intValue(values, "Hud.targetHud.x",
                     hud.getTargetHud().getX()));
