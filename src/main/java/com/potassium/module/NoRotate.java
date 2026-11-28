@@ -16,15 +16,22 @@ import java.util.Set;
  * {@code NetHandlerPlayClient.handlePlayerPosLook} applies the server's {@code S08PacketPlayerPosLook},
  * then restores it after the position change, so a teleport or a lag-back moves the player but
  * never snaps the camera. Its {@code shouldModify} guard also lets the first rotation after spawn
- * through when IgnoreOnSpawn is off.</p>
+ * through when IgnoreOnSpawn is on.</p>
  *
  * <p>Potassium has no mixin loader, so the same effect is applied one step earlier: the bus sees
- * the S08 before the handler does, and the packet is replaced with one that carries the saved
- * rotation and no relative-rotation flags. The handler therefore applies the player's own angles,
- * and the confirmation packet it sends back already tells the server the same rotation. That is
- * LiquidBounce's restore and its outgoing rotation packet in one step; its rotation scheduler,
- * {@code AffectRotation} and {@code TicksUntilStart} exist to smooth the server-side rotation
- * afterwards, which is unnecessary when the confirmation never carries the forced angles.</p>
+ * the S08 before the handler does, and the packet is replaced with one whose yaw and pitch are
+ * the player's own rotation and which carries no relative-rotation flags. The handler therefore
+ * applies the player's own angles, and the confirmation packet it sends back already tells the
+ * server the same rotation. That is LiquidBounce's restore and its outgoing rotation packet in
+ * one step; its rotation scheduler, {@code AffectRotation} and {@code TicksUntilStart} exist to
+ * smooth the server-side rotation afterwards, which is unnecessary when the confirmation never
+ * carries the forced angles.</p>
+ *
+ * <p>The replacement reads the rotation when vanilla applies the packet rather than when it
+ * arrived, because {@code handlePlayerPosLook} is deferred to the client thread: by then the
+ * player may have turned, and using the arrival angle would replace the server's rotation with a
+ * frame-old one of our own. Only the two rotation getters are overridden, so the packet's
+ * position and its X/Y/Z relative flags reach the handler untouched.</p>
  */
 public class NoRotate extends Module {
 
@@ -35,7 +42,7 @@ public class NoRotate extends Module {
 
     private final Minecraft mc = Minecraft.getMinecraft();
 
-    /** LiquidBounce's savedRotation, captured before the server packet is applied. */
+    /** Fallback angles if the packet is applied while there is no player. */
     private float savedYaw;
     private float savedPitch;
 
@@ -43,13 +50,14 @@ public class NoRotate extends Module {
         if (!isEnabled() || !(event.packet() instanceof S08PacketPlayerPosLook)) return;
 
         EntityPlayerSP player = mc.thePlayer;
-        if (player == null) return;
-        // LiquidBounce's shouldModify: an initial spawn rotation is allowed through.
-        if (ignoreOnSpawnSetting.getValue() && player.ticksExisted == 0) return;
+        // LiquidBounce's shouldModify: an initial spawn rotation is allowed through on request.
+        if (ignoreOnSpawnSetting.getValue() && (player == null || player.ticksExisted == 0)) return;
 
         S08PacketPlayerPosLook packet = (S08PacketPlayerPosLook) event.packet();
-        savedYaw = player.rotationYaw;
-        savedPitch = player.rotationPitch;
+        if (player != null) {
+            savedYaw = player.rotationYaw;
+            savedPitch = player.rotationPitch;
+        }
 
         // The rotation flags make the handler add the packet's angles to the player's own; drop
         // them so the absolute angles below are applied as they are.
@@ -59,7 +67,7 @@ public class NoRotate extends Module {
         flags.remove(S08PacketPlayerPosLook.EnumFlags.Y_ROT);
         flags.remove(S08PacketPlayerPosLook.EnumFlags.X_ROT);
 
-        event.replace(new S08PacketPlayerPosLook(packet.getX(), packet.getY(), packet.getZ(),
+        event.replace(new NoRotatePacket(packet.getX(), packet.getY(), packet.getZ(),
                 savedYaw, savedPitch, flags));
     };
 
@@ -82,5 +90,31 @@ public class NoRotate extends Module {
         if (!subscribed) return;
         subscribed = false;
         PacketBus.unsubscribe(LISTENER);
+    }
+
+    /**
+     * An S08 that reports the rotation the player has at the moment the handler reads it. Netty
+     * processes packets on the event loop and the handler is queued to the client thread, so the
+     * angles must not be frozen when the packet arrives: a captured angle can already be a frame
+     * out of date and would pull the camera back. Position and flags are untouched.
+     */
+    private static final class NoRotatePacket extends S08PacketPlayerPosLook {
+
+        NoRotatePacket(double x, double y, double z, float yaw, float pitch,
+                       Set<EnumFlags> flags) {
+            super(x, y, z, yaw, pitch, flags);
+        }
+
+        @Override
+        public float getYaw() {
+            EntityPlayerSP player = Minecraft.getMinecraft().thePlayer;
+            return player == null ? super.getYaw() : player.rotationYaw;
+        }
+
+        @Override
+        public float getPitch() {
+            EntityPlayerSP player = Minecraft.getMinecraft().thePlayer;
+            return player == null ? super.getPitch() : player.rotationPitch;
+        }
     }
 }
