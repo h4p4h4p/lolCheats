@@ -53,13 +53,16 @@ public final class PlacementPredictor {
 
             double heightAbove = player.posY - module.getBaseY();
             boolean lowOnly = false;
+            boolean airborneOk = false;
             boolean buffering = false;
             boolean downward = false;
 
             if (mode.towering) {
                 lowOnly = mode.isTowerLowOnly();
             } else if (module.isNoAscendActive()) {
-                if (module.preventsAscend()) {
+                if (module.skipBaseYUpdate) {
+                    // A block is pending under the feet: predict against the bridge's own level,
+                    // not against the feet the pending block is about to hold up.
                     downward = true;
                 } else if (!mode.isAboveBuildLimit(MathHelper.floor_double(player.posY))) {
                     boolean falling = player.fallDistance > 0.0F;
@@ -71,6 +74,7 @@ public final class PlacementPredictor {
                     downward = !falling;
                 } else {
                     buffering = true;
+                    airborneOk = true;
                 }
             }
 
@@ -123,6 +127,10 @@ public final class PlacementPredictor {
                 if (solved != null) return accept(solved, tick);
             }
 
+            // The shoulder the last solve picked only survives inside the stable-yaw path; as
+            // soon as the module falls back to a plain solve the eight yaws are ranked afresh.
+            solver.yawOffset = null;
+
             int attempted = 0;
             for (BlockPos pos : sorted) {
                 if (++attempted > MAX_SUPPORTS) break;
@@ -135,17 +143,32 @@ public final class PlacementPredictor {
                         placement.pos, placement.facing, placement.hitVec, placement.yaw, placement.pitch);
                 EnumFacing facing = target.facing;
 
+                // The click for this cell is about to leave, so the base level has to stay put
+                // until the feet are on it: OpenAdjust's pending-block flag (field130).
+                boolean pending = false;
                 if (facing == EnumFacing.UP) {
                     if (!buffering && mode.isAboveBuildLimit(pos.getY())) continue;
                     if (module.isNoAscendActive() && !lowOnly) {
                         if (heightAbove < 1.0D || heightAbove >= 2.0D) continue;
-                        if (module.preventsAscend()) continue;
+                        if (module.skipBaseYUpdate) continue;
                         if (!buffering) continue;
+                        if (!airborneOk && ScaffoldSettings.NO_ASCEND_BUFFER.equals(module.noAscendMode())
+                                && !landsNextTick(position, pos)) {
+                            continue;
+                        }
+                        pending = true;
+                    } else if (lowOnly) {
+                        pending = true;
                     }
-                } else if (module.isNoAscendActive() && !downward) {
+                } else if (!module.isNoAscendActive() || downward) {
+                    if (lowOnly) pending = true;
+                } else {
                     BlockPos below = new BlockPos(player.posX, module.getBaseY() - 1.0D, player.posZ);
                     if (PlacementFinder.collisionBox(below) != null) break;
+                    if (lowOnly) pending = true;
                 }
+
+                if (pending) module.skipBaseYUpdate = true;
                 return accept(target, tick);
             }
         }
@@ -221,6 +244,18 @@ public final class PlacementPredictor {
         PlacementTarget pending = module.lastPlacement;
         if (pending == null || pending.placedPos == null) return null;
         return pending.placedPos.getY() > path.get(0).y ? null : pending.placedPos;
+    }
+
+    /**
+     * OpenAdjust's buffer gate: while the no-ascend buffer is on, a cell the feet are not about
+     * to drop into is not worth a click.
+     */
+    private boolean landsNextTick(Vec3 position, BlockPos pos) {
+        EntityPlayerSP player = mc.thePlayer;
+        if (player == null) return false;
+        Vec3 next = new Vec3(position.xCoord + player.motionX,
+                position.yCoord + player.motionY, position.zCoord + player.motionZ);
+        return module.playerBoxAt(next).intersectsWith(PlacementFinder.blockBox(pos));
     }
 
     private double preferredDistance(Vec3 from, BlockPos pos, List<BlockPos> preferred) {

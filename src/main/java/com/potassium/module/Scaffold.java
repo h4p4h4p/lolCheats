@@ -100,7 +100,6 @@ public class Scaffold extends Module {
 
     private int baseY = Integer.MIN_VALUE;
     private boolean noAscendActive;
-    private boolean preventsAscend;
     public PlacementTarget lastPlacement;
     private PlacementTarget placement;
     private boolean placeReady;
@@ -162,15 +161,12 @@ public class Scaffold extends Module {
         return noAscendActive;
     }
 
-    public boolean preventsAscend() {
-        return preventsAscend;
-    }
-
-    public void setPreventsAscend(boolean value) {
-        preventsAscend = value;
-    }
-
-    /** OpenAdjust's {@code field130}: a tower jump must not move the bridge's base level. */
+    /**
+     * OpenAdjust's {@code field130}: set when a block is pending under the feet, either because
+     * the predictor just solved for one or because a tower jump is about to land on it. While it
+     * is set the next base level update is skipped, so the bridge keeps the level the placement
+     * was made for.
+     */
     public boolean skipBaseYUpdate;
 
     private boolean inputHeld;
@@ -538,11 +534,14 @@ public class Scaffold extends Module {
     }
 
     private void updateBaseY(EntityPlayerSP player) {
+        // Feet touching down in mid-air is the landing the pending block was waiting for, so
+        // the base level is free to move again from here.
+        if (player.isCollidedVertically && !player.onGround) {
+            skipBaseYUpdate = false;
+        }
         if (player.onGround || baseY > player.posY || currentMode().towering) {
             if (skipBaseYUpdate) {
                 skipBaseYUpdate = false;
-            } else if (preventsAscend) {
-                preventsAscend = false;
             } else {
                 baseY = MathHelper.floor_double(player.posY);
             }
@@ -974,7 +973,6 @@ public class Scaffold extends Module {
         EntityPlayerSP player = mc.thePlayer;
         baseY = player == null ? Integer.MIN_VALUE : MathHelper.floor_double(player.posY);
         noAscendActive = false;
-        preventsAscend = false;
         placement = null;
         lastPlacement = null;
         placeReady = false;
