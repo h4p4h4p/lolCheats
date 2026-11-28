@@ -57,6 +57,7 @@ public class ModuleManager {
         modules.add(new NoFall());
         modules.add(new Step());
         modules.add(new Regen());
+        modules.add(new NoRotate());
         modules.add(new AntiAFK());
         modules.add(new LocalConfigs());
     }

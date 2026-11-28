@@ -51,6 +51,7 @@ public final class DumbNames {
         NAMES.put("No Click Delay", "Instant Gratification");
         NAMES.put("NoFOV", "Blind Spot");
         NAMES.put("NoFall", "Feather Feet");
+        NAMES.put("NoRotate", "Neck Stiffener");
         NAMES.put("NoSlowdown", "Buttered Feet");
         NAMES.put("Reach", "Stretchy Arms");
         NAMES.put("Regen", "Health Goblin");
