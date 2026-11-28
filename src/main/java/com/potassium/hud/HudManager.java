@@ -42,6 +42,7 @@ public class HudManager {
     private final ArmorHudElement armor = new ArmorHudElement();
     private final PotionsHudElement potions = new PotionsHudElement();
     private final KeystrokesHudElement keystrokes = new KeystrokesHudElement();
+    private final NotepadHudElement notepad = new NotepadHudElement();
     private final List<TextHudElement> texts = new ArrayList<>();
     private final List<HudElement> elements = new ArrayList<>();
 
@@ -67,6 +68,7 @@ public class HudManager {
         elements.add(armor);
         elements.add(potions);
         elements.add(keystrokes);
+        elements.add(notepad);
         elements.add(targetHud);
         elements.add(blinkText);
         MinecraftForge.EVENT_BUS.register(this);
@@ -114,6 +116,10 @@ public class HudManager {
 
     public KeystrokesHudElement getKeystrokes() {
         return keystrokes;
+    }
+
+    public NotepadHudElement getNotepad() {
+        return notepad;
     }
 
     public List<TextHudElement> getTexts() {

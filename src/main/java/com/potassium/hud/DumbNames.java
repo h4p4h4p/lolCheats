@@ -54,6 +54,7 @@ public final class DumbNames {
         NAMES.put("NoFall", "Feather Feet");
         NAMES.put("NoRotate", "Neck Stiffener");
         NAMES.put("NoSlowdown", "Buttered Feet");
+        NAMES.put("Notepad", "Doodle Pad");
         NAMES.put("Reach", "Stretchy Arms");
         NAMES.put("Regen", "Health Goblin");
         NAMES.put("RightClicker", "Right Click Enjoyer");
