@@ -43,6 +43,7 @@ public class ModuleManager {
         modules.add(new Scoreboard());
         modules.add(new Fullbright());
         modules.add(new Ambiance());
+        modules.add(new CameraView());
         modules.add(new NoFOV());
         modules.add(new FreeLook());
         modules.add(new Freecam());
