@@ -1303,7 +1303,7 @@ public class KillAura extends Module {
         return true;
     }
 
-    /** The aura instance, used by TargetHUD, TargetStrafe and the Blink Text HUD row. */
+    /** The aura instance, used by TargetStrafe and the Blink Text HUD row. */
     public static KillAura instance() {
         return instance;
     }

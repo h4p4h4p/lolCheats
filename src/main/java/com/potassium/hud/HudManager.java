@@ -37,7 +37,6 @@ public class HudManager {
     private final FpsHudElement fps = new FpsHudElement();
     private final BpsHudElement bps = new BpsHudElement(this);
     private final ScaffoldBlocksHudElement scaffoldBlocks = new ScaffoldBlocksHudElement();
-    private final TargetHudElement targetHud = new TargetHudElement();
     private final BlinkTextHudElement blinkText = new BlinkTextHudElement();
     private final ArmorHudElement armor = new ArmorHudElement();
     private final PotionsHudElement potions = new PotionsHudElement();
@@ -69,7 +68,6 @@ public class HudManager {
         elements.add(potions);
         elements.add(keystrokes);
         elements.add(notepad);
-        elements.add(targetHud);
         elements.add(blinkText);
         MinecraftForge.EVENT_BUS.register(this);
     }
@@ -96,10 +94,6 @@ public class HudManager {
 
     public ScaffoldBlocksHudElement getScaffoldBlocks() {
         return scaffoldBlocks;
-    }
-
-    public TargetHudElement getTargetHud() {
-        return targetHud;
     }
 
     public BlinkTextHudElement getBlinkText() {

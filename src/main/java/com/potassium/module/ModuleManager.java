@@ -43,7 +43,6 @@ public class ModuleManager {
         modules.add(new Backtrack());
         modules.add(new Esp());
         modules.add(new Tracers());
-        modules.add(new TargetHud());
         modules.add(new StorageESP());
         modules.add(new Scoreboard());
         modules.add(new Fullbright());

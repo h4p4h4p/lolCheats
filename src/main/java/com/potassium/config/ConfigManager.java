@@ -101,10 +101,6 @@ public class ConfigManager {
         lines.add("Hud.bps.y=" + hud.getBps().getStoredY());
         lines.add("Hud.scaffoldBlocks.x=" + hud.getScaffoldBlocks().getStoredX());
         lines.add("Hud.scaffoldBlocks.y=" + hud.getScaffoldBlocks().getStoredY());
-        if (hud.getTargetHud().hasStoredPosition()) {
-            lines.add("Hud.targetHud.x=" + hud.getTargetHud().getStoredX());
-            lines.add("Hud.targetHud.y=" + hud.getTargetHud().getStoredY());
-        }
         lines.add("Hud.blinkText.x=" + hud.getBlinkText().getStoredX());
         lines.add("Hud.blinkText.y=" + hud.getBlinkText().getStoredY());
         lines.add("Hud.armor.x=" + hud.getArmor().getStoredX());
@@ -161,14 +157,6 @@ public class ConfigManager {
         hud.getKeystrokes().setY(intValue(values, "Hud.keystrokes.y", hud.getKeystrokes().getY()));
         hud.getNotepad().setX(intValue(values, "Hud.notepad.x", hud.getNotepad().getX()));
         hud.getNotepad().setY(intValue(values, "Hud.notepad.y", hud.getNotepad().getY()));
-        if (values.containsKey("Hud.targetHud.x")) {
-            hud.getTargetHud().setX(intValue(values, "Hud.targetHud.x",
-                    hud.getTargetHud().getX()));
-        }
-        if (values.containsKey("Hud.targetHud.y")) {
-            hud.getTargetHud().setY(intValue(values, "Hud.targetHud.y",
-                    hud.getTargetHud().getY()));
-        }
         if (values.containsKey("Hud.blinkText.x")) {
             hud.getBlinkText().setX(intValue(values, "Hud.blinkText.x",
                     hud.getBlinkText().getX()));

@@ -64,7 +64,6 @@ public final class DumbNames {
         NAMES.put("Speed", "Zoomies");
         NAMES.put("Step", "Stair Master");
         NAMES.put("StorageESP", "Chest Sniffer");
-        NAMES.put("TargetHUD", "Stalker Cam");
         NAMES.put("TargetStrafe", "Orbit Dance");
         NAMES.put("Timer", "Microwave Clock");
         NAMES.put("Tracers", "Laser Pointers");
