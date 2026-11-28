@@ -213,6 +213,22 @@ public class Panel {
         manuallyMoved = false;
     }
 
+    /** Applies a saved position and collapsed state, marking the panel as user-placed. */
+    public void restoreLayout(float x, float y, boolean collapsed) {
+        this.x = x;
+        this.y = y;
+        this.collapsed = collapsed;
+        this.manuallyMoved = true;
+        this.scroll = 0f;
+    }
+
+    /** Keeps a restored panel reachable after the window or GUI scale changed. */
+    public void clampTo(float viewWidth, float viewHeight) {
+        if (!manuallyMoved) return;
+        x = Math.max(0f, Math.min(x, Math.max(0f, viewWidth - 40f)));
+        y = Math.max(0f, Math.min(y, Math.max(0f, viewHeight - HEADER_HEIGHT)));
+    }
+
     public void toggleCollapsed() {
         SelectWidget.closeOpen();
         collapsed = !collapsed;

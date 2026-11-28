@@ -14,6 +14,7 @@ public class ModuleManager {
         modules.add(new FlagDetector());
         modules.add(new HackerDetector());
         modules.add(new AutoSprint());
+        modules.add(new InvMove());
         modules.add(new MoreKB());
         modules.add(new NoSlowdown());
         modules.add(new Scaffold());
@@ -32,7 +33,6 @@ public class ModuleManager {
         modules.add(new RightClicker());
         modules.add(new FastPlace());
         modules.add(new ChestStealer());
-        modules.add(new InvManager());
         modules.add(new AutoArmor());
         modules.add(new AntiKnockback());
         modules.add(new Backtrack());
@@ -58,6 +58,7 @@ public class ModuleManager {
         modules.add(new Step());
         modules.add(new Regen());
         modules.add(new NoRotate());
+        modules.add(new AutoReconnect());
         modules.add(new AntiAFK());
         modules.add(new LocalConfigs());
     }
@@ -87,5 +88,20 @@ public class ModuleManager {
             if (module.isEnabled()) result.add(module);
         }
         return result;
+    }
+
+    /**
+     * Turns every enabled module off and returns how many it switched. The HUD's Disable All
+     * button and %disable both go through here, so the two paths cannot drift apart.
+     */
+    public int disableAll() {
+        int disabled = 0;
+        // Iterate over a copy: switching a module off can rewrite the config around us.
+        for (Module module : new ArrayList<>(modules)) {
+            if (!module.isEnabled()) continue;
+            module.setEnabled(false);
+            disabled++;
+        }
+        return disabled;
     }
 }

@@ -1,7 +1,11 @@
 package com.potassium.config;
 
+import com.potassium.Potassium;
 import com.potassium.command.CommandManager;
+import com.potassium.gui.ClickGUI;
+import com.potassium.gui.Panel;
 import com.potassium.gui.Theme;
+import com.potassium.module.HUD;
 import com.potassium.hud.HudManager;
 import com.potassium.hud.TextHudElement;
 import com.potassium.module.Module;
@@ -70,6 +74,7 @@ public class ConfigManager {
             }
         }
         if (hud != null) saveHud(lines, hud);
+        saveGuiLayout(lines);
         try {
             File parent = file.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
@@ -174,6 +179,49 @@ public class ConfigManager {
             return Integer.parseInt(raw);
         } catch (NumberFormatException e) {
             return fallback;
+        }
+    }
+
+    private static float floatValue(Map<String, String> values, String key, float fallback) {
+        String raw = values.get(key);
+        if (raw == null) return fallback;
+        try {
+            return Float.parseFloat(raw);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    /**
+     * Panel positions and collapsed state, saved only while the HUD's Persist GUI Layout
+     * toggle is on. With it off the ClickGUI keeps re-flowing its columns on every open,
+     * which is the behaviour it had before the toggle existed.
+     */
+    private static void saveGuiLayout(List<String> lines) {
+        if (Potassium.INSTANCE == null || Potassium.INSTANCE.clickGui == null
+                || Potassium.INSTANCE.moduleManager == null) {
+            return;
+        }
+        Module hudModule = Potassium.INSTANCE.moduleManager.getModule("HUD");
+        if (!(hudModule instanceof HUD) || !((HUD) hudModule).shouldPersistGuiLayout()) return;
+
+        ClickGUI gui = Potassium.INSTANCE.clickGui;
+        for (Panel panel : gui.getPanels()) {
+            String key = "Gui." + panel.getCategory().name();
+            lines.add(key + ".x=" + panel.getX());
+            lines.add(key + ".y=" + panel.getY());
+            lines.add(key + ".collapsed=" + panel.isCollapsed());
+        }
+    }
+
+    private static void loadGuiLayout(Map<String, String> values) {
+        if (Potassium.INSTANCE == null || Potassium.INSTANCE.clickGui == null) return;
+        for (Panel panel : Potassium.INSTANCE.clickGui.getPanels()) {
+            String key = "Gui." + panel.getCategory().name();
+            if (!values.containsKey(key + ".x")) continue;
+            panel.restoreLayout(floatValue(values, key + ".x", panel.getX()),
+                    floatValue(values, key + ".y", panel.getY()),
+                    Boolean.parseBoolean(values.get(key + ".collapsed")));
         }
     }
 
@@ -440,5 +488,6 @@ public class ConfigManager {
         }
 
         if (hud != null) loadHud(values, hud);
+        loadGuiLayout(values);
     }
 }

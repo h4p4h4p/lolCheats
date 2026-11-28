@@ -44,6 +44,17 @@ public class ClickGUI extends GuiScreen {
         }
     }
 
+    public List<Panel> getPanels() {
+        return panels;
+    }
+
+    /** The HUD's Persist GUI Layout toggle; off means every open re-flows the columns. */
+    private boolean persistsLayout() {
+        if (Potassium.INSTANCE == null || Potassium.INSTANCE.moduleManager == null) return false;
+        Module module = Potassium.INSTANCE.moduleManager.getModule("HUD");
+        return module instanceof HUD && ((HUD) module).shouldPersistGuiLayout();
+    }
+
     public Potassium getClient() {
         return Potassium.INSTANCE;
     }
@@ -75,8 +86,11 @@ public class ClickGUI extends GuiScreen {
         GuiFont.pushScale(PIXELS_PER_UNIT);
         try {
             layout();
+            boolean persist = persistsLayout();
             for (Panel panel : panels) {
-                panel.resetManualPosition();
+                // A saved layout is only kept while the HUD toggle asks for it.
+                if (!persist) panel.resetManualPosition();
+                panel.clampTo(viewWidth(), viewHeight());
             }
             uniformWidth = -1f;
             reflow();

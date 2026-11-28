@@ -28,6 +28,7 @@ public class CommandManager {
         commands.add(new ColorCommand());
         commands.add(new ClickGuiCommand());
         commands.add(new ToggleCommand());
+        commands.add(new DisableCommand());
         commands.add(new BindCommand());
         commands.add(new BindListCommand());
         commands.add(new FriendCommand());

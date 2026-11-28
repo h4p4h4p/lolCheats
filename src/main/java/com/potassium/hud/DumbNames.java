@@ -22,6 +22,7 @@ public final class DumbNames {
         NAMES.put("AntiKnockback", "Immovable Object");
         NAMES.put("AntiVoid", "Gravity Denier");
         NAMES.put("AutoArmor", "Dress-Up Game");
+        NAMES.put("AutoReconnect", "Boomerang");
         NAMES.put("AutoSprint", "Leg Day Skipper");
         NAMES.put("Backtrack", "Lag Switch");
         NAMES.put("Blink", "Now You See Me");
@@ -43,7 +44,7 @@ public final class DumbNames {
         NAMES.put("HUD", "Clutter");
         NAMES.put("HackerDetector", "HOA President");
         NAMES.put("HitSelect", "Click Connoisseur");
-        NAMES.put("InvManager", "Marie Kondo");
+        NAMES.put("InvMove", "Inventory Runner");
         NAMES.put("KillAura", "Hug Dispenser");
         NAMES.put("LeftClicker", "Click Spammer");
         NAMES.put("MoreKB", "Yeet Stick");

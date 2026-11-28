@@ -2,6 +2,7 @@ package com.potassium.module;
 
 import com.potassium.Potassium;
 import com.potassium.settings.BooleanSetting;
+import com.potassium.settings.ButtonSetting;
 import com.potassium.settings.ModeSetting;
 import com.potassium.settings.SelectSetting;
 import com.potassium.settings.Setting;
@@ -42,6 +43,10 @@ public class HUD extends Module {
     private final ModeSetting panelModeSetting = new ModeSetting("Background",
             new String[]{PANEL_MODE_PANEL, PANEL_MODE_REGULAR}, 0);
     private final SliderSetting bgDimSetting = new SliderSetting("BG Dim", 60, 0, 100, 5);
+    private final BooleanSetting persistLayoutSetting =
+            new BooleanSetting("Persist GUI Layout", false);
+    private final ButtonSetting disableAllSetting =
+            new ButtonSetting("Disable All Modules", HUD::disableAllModules);
 
     public HUD() {
         super("HUD", Category.RENDER);
@@ -56,6 +61,19 @@ public class HUD extends Module {
         settings.add(bpsCounterSetting);
         settings.add(panelModeSetting);
         settings.add(bgDimSetting);
+        settings.add(persistLayoutSetting);
+        settings.add(disableAllSetting);
+    }
+
+    /** True while the ClickGUI should restore its saved column layout instead of re-flowing. */
+    public boolean shouldPersistGuiLayout() {
+        return persistLayoutSetting.getValue();
+    }
+
+    /** The panic row: every module off, including this one. */
+    private static void disableAllModules() {
+        if (Potassium.INSTANCE == null || Potassium.INSTANCE.moduleManager == null) return;
+        Potassium.INSTANCE.moduleManager.disableAll();
     }
 
     public boolean shouldShowWatermark() {

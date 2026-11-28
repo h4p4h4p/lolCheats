@@ -12,7 +12,6 @@ import com.potassium.util.InventoryStateTracker;
 import com.potassium.util.MovementInputStack;
 import com.potassium.util.PacketBus;
 import com.potassium.util.RotationManager;
-import com.potassium.util.UpdateChecker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiChat;
 import net.minecraft.client.settings.KeyBinding;
@@ -66,7 +65,6 @@ public class Potassium {
         configManager = new ConfigManager();
         configManager.load(moduleManager, hudManager);
         Friends.load();
-        UpdateChecker.start();
     }
 
     public static void scheduleSave() {
@@ -95,7 +93,6 @@ public class Potassium {
             }
         }
         updateModuleKeys();
-        UpdateChecker.tick();
     }
 
     private void updateModuleKeys() {

@@ -1,6 +1,7 @@
 package com.potassium.gui;
 
 import com.potassium.settings.BooleanSetting;
+import com.potassium.settings.ButtonSetting;
 import com.potassium.settings.ColorSetting;
 import com.potassium.settings.KeySetting;
 import com.potassium.settings.ModeSetting;
@@ -49,6 +50,7 @@ public abstract class Widget {
         if (setting instanceof StringSetting) return new StringWidget((StringSetting) setting);
         if (setting instanceof SelectSetting) return new SelectWidget((SelectSetting) setting);
         if (setting instanceof KeySetting) return new KeyWidget((KeySetting) setting);
+        if (setting instanceof ButtonSetting) return new ButtonWidget((ButtonSetting) setting);
         return null;
     }
 
