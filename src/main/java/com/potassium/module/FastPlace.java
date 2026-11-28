@@ -2,7 +2,7 @@ package com.potassium.module;
 
 import com.potassium.settings.BooleanSetting;
 import com.potassium.settings.SliderSetting;
-import com.potassium.util.ClickState;
+import com.potassium.util.ClickArbiter;
 import net.minecraft.client.Minecraft;
 import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
@@ -44,26 +44,26 @@ public class FastPlace extends Module {
         if (blocksOnlySetting.getValue() && !blockItem) return;
 
         int tick = mc.thePlayer.ticksExisted;
-        if (!ClickState.canUse(tick)) return;
-
         MovingObjectPosition over = mc.objectMouseOver;
         if (over != null && over.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK
                 && withinRange(over)) {
+            // Claim only the tick that actually clicks, so a tick with nothing under the
+            // crosshair does not lock RightClicker or Scaffold out of theirs.
+            if (!ClickArbiter.tryUse("FastPlace", ClickArbiter.PRIORITY_FAST_PLACE, tick)) return;
             // Swing after the use, like vanilla: a placement with no arm animation is held
             // against the player by the blockplace checks.
             if (mc.playerController.onPlayerRightClick(mc.thePlayer, mc.theWorld, held,
                     over.getBlockPos(), over.sideHit, over.hitVec)) {
                 mc.thePlayer.swingItem();
             }
-            ClickState.markUse(tick);
             return;
         }
 
         // With Blocks Only off, non-block items still right-click normally each tick.
-        if (!blockItem && held != null) {
+        if (!blockItem && held != null
+                && ClickArbiter.tryUse("FastPlace", ClickArbiter.PRIORITY_FAST_PLACE, tick)) {
             mc.playerController.sendUseItem(mc.thePlayer, mc.theWorld, held);
             mc.thePlayer.swingItem();
-            ClickState.markUse(tick);
         }
     }
 

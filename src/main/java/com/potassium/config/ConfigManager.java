@@ -94,6 +94,8 @@ public class ConfigManager {
         lines.add("Hud.fps.y=" + hud.getFps().getStoredY());
         lines.add("Hud.bps.x=" + hud.getBps().getStoredX());
         lines.add("Hud.bps.y=" + hud.getBps().getStoredY());
+        lines.add("Hud.scaffoldBlocks.x=" + hud.getScaffoldBlocks().getStoredX());
+        lines.add("Hud.scaffoldBlocks.y=" + hud.getScaffoldBlocks().getStoredY());
         if (hud.getTargetHud().hasStoredPosition()) {
             lines.add("Hud.targetHud.x=" + hud.getTargetHud().getStoredX());
             lines.add("Hud.targetHud.y=" + hud.getTargetHud().getStoredY());
@@ -134,6 +136,10 @@ public class ConfigManager {
         hud.getFps().setY(intValue(values, "Hud.fps.y", hud.getFps().getY()));
         hud.getBps().setX(intValue(values, "Hud.bps.x", hud.getBps().getX()));
         hud.getBps().setY(intValue(values, "Hud.bps.y", hud.getBps().getY()));
+        hud.getScaffoldBlocks().setX(intValue(values, "Hud.scaffoldBlocks.x",
+                hud.getScaffoldBlocks().getX()));
+        hud.getScaffoldBlocks().setY(intValue(values, "Hud.scaffoldBlocks.y",
+                hud.getScaffoldBlocks().getY()));
         if (values.containsKey("Hud.targetHud.x")) {
             hud.getTargetHud().setX(intValue(values, "Hud.targetHud.x",
                     hud.getTargetHud().getX()));

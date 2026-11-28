@@ -44,7 +44,11 @@ public final class PlacementPredictor {
         ScaffoldSettings settings = module.getOptions();
         PlacementFinder geometry = module.getPlacementFinder();
         RotationSolver solver = geometry.solver();
-        List<Scaffold.PathPoint> path = module.predictPath(player);
+        // The prediction leads the feet by the fraction of a tick the click is in flight, so the
+        // path the module bridges along is the one the player will be walking, not the one
+        // already behind them.
+        double[] predicted = module.predictedPosition(player);
+        List<Scaffold.PathPoint> path = module.predictPath(player, predicted[0], predicted[1]);
 
         for (int tick = 0; tick < path.size(); tick++) {
             Scaffold.PathPoint point = path.get(tick);

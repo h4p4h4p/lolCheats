@@ -41,6 +41,7 @@ public final class ScaffoldSettings {
     private static final String SPRINT_GROUP = "Allow sprint";
     private static final String NO_ASCEND_GROUP = "No ascend";
     private static final String TOWER_GROUP = "Tower";
+    private static final String PREDICTION_GROUP = "Prediction";
 
     private final List<Setting> settings = new ArrayList<>();
     private final Scaffold module;
@@ -77,7 +78,13 @@ public final class ScaffoldSettings {
     public final BooleanSetting towerEnabled;
     public final KeySetting towerBind;
     public final ModeSetting towerMovement;
+    public final BooleanSetting prediction;
+    public final SliderSetting bootstrapBackoff;
+    public final SliderSetting predictionCutoff;
+    public final SliderSetting warmupPlacements;
     public final BooleanSetting blockPlacements;
+    public final BooleanSetting blockCountHud;
+    public final SliderSetting blockBudget;
 
     public ScaffoldSettings(Scaffold module) {
         this.module = module;
@@ -134,7 +141,20 @@ public final class ScaffoldSettings {
         towerMovement = grouped(new ModeSetting("Tower Movement",
                 new String[]{TOWER_NORMAL, TOWER_STOP, TOWER_CENTER}, 0), TOWER_GROUP);
 
+        // The position prediction from the older Scaffold: lead the feet by the part of a tick
+        // the placement is still in flight, with a cutoff and a warmup so a fresh bridge does
+        // not guess too far on its first blocks.
+        prediction = grouped(new BooleanSetting("Prediction", true), PREDICTION_GROUP);
+        bootstrapBackoff = grouped(new SliderSetting("Bootstrap Backoff", 0.2, 0.0, 0.4, 0.05),
+                PREDICTION_GROUP);
+        predictionCutoff = grouped(new SliderSetting("Prediction Cutoff Distance",
+                0.05, 0.0, 0.3, 0.01), PREDICTION_GROUP);
+        warmupPlacements = grouped(new SliderSetting("Warmup Placements", 2, 0, 4, 1),
+                PREDICTION_GROUP);
+
         blockPlacements = grouped(new BooleanSetting("Block Placements", false), RENDER_GROUP);
+        blockCountHud = grouped(new BooleanSetting("Block Count HUD", true), RENDER_GROUP);
+        blockBudget = grouped(new SliderSetting("Block Budget", 0, 0, 512, 1), RENDER_GROUP);
     }
 
     private <T extends Setting> T grouped(T setting, String group) {
@@ -196,6 +216,10 @@ public final class ScaffoldSettings {
         }
         if (setting == extend) return mode().has(ScaffoldMode.CAP_EXTEND);
         if (setting == clientsideSwap) return changeSlot.getValue();
+        if (setting == bootstrapBackoff || setting == predictionCutoff
+                || setting == warmupPlacements) {
+            return prediction.getValue();
+        }
         return true;
     }
 
@@ -243,6 +267,31 @@ public final class ScaffoldSettings {
 
     public boolean isBlockPlacements() {
         return blockPlacements.getValue();
+    }
+
+    public boolean isPrediction() {
+        return prediction.getValue();
+    }
+
+    public double getBootstrapBackoff() {
+        return bootstrapBackoff.getValue();
+    }
+
+    public double getPredictionCutoff() {
+        return predictionCutoff.getValue();
+    }
+
+    public double getWarmupPlacements() {
+        return warmupPlacements.getValue();
+    }
+
+    public boolean isBlockCountHud() {
+        return blockCountHud.getValue();
+    }
+
+    /** Blocks the bridge may still place; zero means unlimited. */
+    public int getBlockBudget() {
+        return (int) Math.round(blockBudget.getValue());
     }
 
     public int getCpsLow() {

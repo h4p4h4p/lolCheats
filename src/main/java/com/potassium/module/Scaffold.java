@@ -8,7 +8,7 @@ import com.potassium.module.scaffold.SafeWalk;
 import com.potassium.module.scaffold.ScaffoldMode;
 import com.potassium.module.scaffold.ScaffoldSettings;
 import com.potassium.settings.Setting;
-import com.potassium.util.ClickState;
+import com.potassium.util.ClickArbiter;
 import com.potassium.util.CombatArbiter;
 import com.potassium.util.InventoryStateTracker;
 import com.potassium.util.RotationManager;
@@ -40,11 +40,9 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
-import net.minecraftforge.fml.relauncher.ReflectionHelper;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.opengl.GL11;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -117,7 +115,9 @@ public class Scaffold extends Module {
     private float rotationJitter;
     private int originalSlot = -1;
     private boolean slotChanged;
-    private Field rightClickDelayField;
+    /** Blocks placed since enable: the HUD's count and the prediction's warmup. */
+    private int placedBlocks;
+    private int placementsSinceEnable;
     private long nextClickTime;
     private boolean sprintKeySuppressed;
     /** OpenAdjust's render anchors: the cell placed into, and the block that was clicked. */
@@ -358,14 +358,99 @@ public class Scaffold extends Module {
     }
 
     /**
+     * Where the player will stand when this tick's placement goes out, from the older
+     * Scaffold's prediction: the feet are carried along their own motion by the part of a tick
+     * the click is still in flight, shortened by the bootstrap backoff until a few placements
+     * show how fast the player is really moving. Standing right on a cell boundary the guess
+     * is dropped, so the block under the feet wins over the one past it.
+     */
+    public double[] predictedPosition(EntityPlayerSP player) {
+        double stillX = player.posX;
+        double stillZ = player.posZ;
+        if (!options.isPrediction()) return new double[]{stillX, stillZ};
+
+        double motionX = player.motionX;
+        double motionZ = player.motionZ;
+        double speed = Math.sqrt(motionX * motionX + motionZ * motionZ);
+        if (speed < 1.0E-4D) return new double[]{stillX, stillZ};
+
+        double blend = warmupBlend();
+        if (blend <= 0.0D) return new double[]{stillX, stillZ};
+
+        double distance = speed * blend;
+        double backoff = (1.0D - blend) * options.getBootstrapBackoff();
+        double keep = distance - backoff;
+        if (keep <= 1.0E-4D) return new double[]{stillX, stillZ};
+
+        double dx = motionX / speed * keep;
+        double dz = motionZ / speed * keep;
+        // In the air the arc is already committed, so the cutoff only holds the guess back
+        // while the feet are on the ground.
+        if (player.onGround) {
+            double boundary = Math.min(boundaryDistance(stillX, dx), boundaryDistance(stillZ, dz));
+            if (boundary < options.getPredictionCutoff()) return new double[]{stillX, stillZ};
+        }
+        return new double[]{stillX + dx, stillZ + dz};
+    }
+
+    /** Prediction is trusted more with every placement, up to the Warmup Placements count. */
+    private double warmupBlend() {
+        double warmup = options.getWarmupPlacements();
+        if (warmup <= 0.0D) return 1.0D;
+        return Math.min(1.0D, placementsSinceEnable / warmup);
+    }
+
+    /** Distance from a coordinate to the next block boundary in the direction of travel. */
+    private double boundaryDistance(double coordinate, double delta) {
+        double fraction = coordinate - Math.floor(coordinate);
+        if (delta > 1.0E-6D) return 1.0D - fraction;
+        if (delta < -1.0E-6D) return fraction;
+        return Double.MAX_VALUE;
+    }
+
+    public int getPlacedBlocks() {
+        return placedBlocks;
+    }
+
+    public boolean isBlockCountHud() {
+        return options.isBlockCountHud();
+    }
+
+    /** The material budget from the Render group; zero means unlimited. */
+    public int getBlockBudget() {
+        return options.getBlockBudget();
+    }
+
+    /** Blocks the hotbar can still place, or the creative sentinel for unlimited. */
+    public int placeableBlocks() {
+        EntityPlayerSP player = mc.thePlayer;
+        if (player == null) return 0;
+        if (mc.playerController != null
+                && mc.playerController.getCurrentGameType() == WorldSettings.GameType.CREATIVE) {
+            return Integer.MAX_VALUE;
+        }
+        int total = 0;
+        for (int slot = 0; slot < 9; slot++) {
+            ItemStack stack = player.inventory.mainInventory[slot];
+            if (isPlaceable(stack)) total += stack.stackSize;
+        }
+        return total;
+    }
+
+    /**
      * The path the predictor scans: the player's own motion carried forward, with the friction
      * and gravity vanilla applies and the key input folded in while the feet are down.
      */
     public List<PathPoint> predictPath(EntityPlayerSP player) {
+        return predictPath(player, player.posX, player.posZ);
+    }
+
+    /** The same path, starting where the placement will go out rather than behind the feet. */
+    public List<PathPoint> predictPath(EntityPlayerSP player, double startX, double startZ) {
         List<PathPoint> path = new ArrayList<>(5);
-        double x = player.posX;
+        double x = startX;
         double y = player.posY;
-        double z = player.posZ;
+        double z = startZ;
         double motionX = player.motionX;
         double motionY = player.motionY;
         double motionZ = player.motionZ;
@@ -515,8 +600,11 @@ public class Scaffold extends Module {
         if (placement != null) {
             boolean aimVerified = !placementFinder.useRaycast()
                     || serverAimReaches(player, placement);
-            if (canPlaceNow() && ClickState.canUse(tick) && arrived() && aimVerified
-                    && (!options.isWaitForClick() || canClick())) {
+            // Claim the tick last, so a CPS gate that holds the click back does not take the
+            // use tick away from a module that is ready to click on it.
+            if (canPlaceNow() && arrived() && aimVerified
+                    && (!options.isWaitForClick() || canClick())
+                    && ClickArbiter.tryUse("Scaffold", ClickArbiter.PRIORITY_SCAFFOLD, tick)) {
                 executePlacement(player, placement, tick);
             }
         }
@@ -571,6 +659,7 @@ public class Scaffold extends Module {
         if (player == null) return false;
         if (player.isUsingItem()) return false;
         if (player.ridingEntity != null) return false;
+        if (options.getBlockBudget() > 0 && placedBlocks >= options.getBlockBudget()) return false;
         return !mc.gameSettings.keyBindAttack.isKeyDown();
     }
 
@@ -713,8 +802,9 @@ public class Scaffold extends Module {
             if (mc.playerController.onPlayerRightClick(player, mc.theWorld, held,
                     target.pos, target.facing, target.hitVec)) {
                 if (options.isSwing()) player.swingItem();
-                ClickState.markUse(tick);
                 ticksSincePlace = 0;
+                placedBlocks++;
+                placementsSinceEnable++;
                 lastPlacement = target;
                 currentMode().onPlace(target);
                 if (!currentMode().canSprint()) {
@@ -745,23 +835,7 @@ public class Scaffold extends Module {
     private void suppressVanillaUse() {
         EntityPlayerSP player = mc.thePlayer;
         if (player == null || !isPlaceable(heldForPlacement(player))) return;
-        setRightClickDelay(4);
-    }
-
-    private void setRightClickDelay(int delay) {
-        if (rightClickDelayField == null) {
-            try {
-                rightClickDelayField = ReflectionHelper.findField(Minecraft.class,
-                        "rightClickDelayTimer", "field_71467_ac");
-                rightClickDelayField.setAccessible(true);
-            } catch (Exception ignored) {
-                return;
-            }
-        }
-        try {
-            rightClickDelayField.setInt(mc, delay);
-        } catch (Exception ignored) {
-        }
+        ClickArbiter.pinVanillaDelay(4);
     }
 
     // ---- Render -------------------------------------------------------------
@@ -979,6 +1053,8 @@ public class Scaffold extends Module {
         rotating = false;
         validSlotTicks = 0;
         ticksSincePlace = 100;
+        placedBlocks = 0;
+        placementsSinceEnable = 0;
         offGroundTicks = 0;
         inputHeld = false;
         skipBaseYUpdate = false;

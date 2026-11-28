@@ -4,6 +4,7 @@ import com.potassium.settings.BooleanSetting;
 import com.potassium.settings.ModeSetting;
 import com.potassium.settings.RangeSetting;
 import com.potassium.settings.SliderSetting;
+import com.potassium.util.ClickArbiter;
 import com.potassium.util.ClickState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.Entity;
@@ -89,9 +90,9 @@ public class LeftClicker extends Module {
                 resumeBlockTick = -1;
                 ItemStack held = mc.thePlayer.getHeldItem();
                 if (blockHit && rightDown && held != null && mc.playerController != null
-                        && !mc.thePlayer.isUsingItem() && ClickState.canUse(tick)) {
+                        && !mc.thePlayer.isUsingItem()
+                        && ClickArbiter.tryUse("LeftClicker", ClickArbiter.PRIORITY_ITEM_USE, tick)) {
                     mc.playerController.sendUseItem(mc.thePlayer, mc.theWorld, held);
-                    ClickState.markUse(tick);
                 }
             } else if (resumeBlockTick < tick) {
                 resumeBlockTick = -1;

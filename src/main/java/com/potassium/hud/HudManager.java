@@ -36,6 +36,7 @@ public class HudManager {
     private final KeybindViewerHudElement keybindViewer = new KeybindViewerHudElement(watermark);
     private final FpsHudElement fps = new FpsHudElement();
     private final BpsHudElement bps = new BpsHudElement(this);
+    private final ScaffoldBlocksHudElement scaffoldBlocks = new ScaffoldBlocksHudElement();
     private final TargetHudElement targetHud = new TargetHudElement();
     private final BlinkTextHudElement blinkText = new BlinkTextHudElement();
     private final List<TextHudElement> texts = new ArrayList<>();
@@ -59,6 +60,7 @@ public class HudManager {
         elements.add(keybindViewer);
         elements.add(fps);
         elements.add(bps);
+        elements.add(scaffoldBlocks);
         elements.add(targetHud);
         elements.add(blinkText);
         MinecraftForge.EVENT_BUS.register(this);
@@ -82,6 +84,10 @@ public class HudManager {
 
     public BpsHudElement getBps() {
         return bps;
+    }
+
+    public ScaffoldBlocksHudElement getScaffoldBlocks() {
+        return scaffoldBlocks;
     }
 
     public TargetHudElement getTargetHud() {
