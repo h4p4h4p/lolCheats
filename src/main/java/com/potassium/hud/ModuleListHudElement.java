@@ -137,10 +137,10 @@ public class ModuleListHudElement extends HudElement {
         for (Row row : rows) {
             int rowWidth = RenderUtil.getGuiTextWidthInt(row.text());
             int rowX = x + widest - rowWidth;
-            RenderUtil.drawGuiStringShadow(row.module.getName(), rowX, y, Theme.ACCENT);
+            RenderUtil.drawGuiStringShadow(row.name, rowX, y, Theme.ACCENT);
             if (!row.suffix.isEmpty()) {
                 RenderUtil.drawGuiStringShadow(row.suffix,
-                        rowX + RenderUtil.getGuiTextWidthInt(row.module.getName()), y, Theme.TEXT_GRAY);
+                        rowX + RenderUtil.getGuiTextWidthInt(row.name), y, Theme.TEXT_GRAY);
             }
             y += RenderUtil.getGuiTextHeightInt() + LINE_GAP;
         }
@@ -154,11 +154,14 @@ public class ModuleListHudElement extends HudElement {
         HUD hud = hudModule();
         if (hud == null) return Collections.emptyList();
         boolean hideTags = hud.shouldHideTags();
+        boolean dumbNames = hud.shouldUseDumbNames();
         List<Row> rows = new ArrayList<>();
         for (Module module : Potassium.INSTANCE.moduleManager.getEnabledModules()) {
+            // Hidden modules are matched on the real name, not the alias.
             if (hud.isModuleHidden(module.getName())) continue;
             String tag = hideTags ? null : module.getTag();
-            rows.add(new Row(module, tag == null || tag.isEmpty() ? "" : " " + tag));
+            String name = dumbNames ? DumbNames.of(module.getName()) : module.getName();
+            rows.add(new Row(name, tag == null || tag.isEmpty() ? "" : " " + tag));
         }
         // Adjust's list is widest-first, and equal widths keep registration order (stable sort).
         rows.sort((a, b) -> Float.compare(RenderUtil.getGuiTextWidth(b.text()),
@@ -175,16 +178,16 @@ public class ModuleListHudElement extends HudElement {
     }
 
     private static final class Row {
-        private final Module module;
+        private final String name;
         private final String suffix;
 
-        private Row(Module module, String suffix) {
-            this.module = module;
+        private Row(String name, String suffix) {
+            this.name = name;
             this.suffix = suffix;
         }
 
         private String text() {
-            return module.getName() + suffix;
+            return name + suffix;
         }
     }
 }

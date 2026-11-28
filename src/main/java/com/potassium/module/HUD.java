@@ -20,6 +20,7 @@ public class HUD extends Module {
             new StringSetting("Watermark Text", "").withPlaceholder("default");
     private final BooleanSetting moduleListSetting = new BooleanSetting("Module List", true);
     private final BooleanSetting hideTagsSetting = new BooleanSetting("Hide Tags", false);
+    private final BooleanSetting dumbNamesSetting = new BooleanSetting("DumbNames", false);
     // Offers only enabled modules: a disabled module is already absent from the module list, so
     // hiding it is meaningless until it is switched on. Config values are still validated against
     // every module name, so a hidden module keeps its entry while it is off.
@@ -48,6 +49,7 @@ public class HUD extends Module {
         settings.add(watermarkTextSetting);
         settings.add(moduleListSetting);
         settings.add(hideTagsSetting);
+        settings.add(dumbNamesSetting);
         settings.add(hiddenModulesSetting);
         settings.add(keybindViewerSetting);
         settings.add(fpsCounterSetting);
@@ -73,6 +75,11 @@ public class HUD extends Module {
     /** Drops the tag suffix from every module list row, leaving just the module names. */
     public boolean shouldHideTags() {
         return hideTagsSetting.getValue();
+    }
+
+    /** Shows each module under a silly alias instead of its real name. */
+    public boolean shouldUseDumbNames() {
+        return dumbNamesSetting.getValue();
     }
 
     /** True for modules the user removed from the module list with the hider. */
@@ -126,7 +133,8 @@ public class HUD extends Module {
     @Override
     public boolean isSettingVisible(Setting setting) {
         if (setting == watermarkTextSetting) return watermarkSetting.getValue();
-        if (setting == hideTagsSetting || setting == hiddenModulesSetting) {
+        if (setting == hideTagsSetting || setting == dumbNamesSetting
+                || setting == hiddenModulesSetting) {
             return moduleListSetting.getValue();
         }
         return super.isSettingVisible(setting);
