@@ -26,8 +26,9 @@ public final class ScaffoldSettings {
     public static final String ROTATION_LINEAR = "Linear";
     public static final String ROTATION_INSTANT = "Instant";
 
-    public static final String NO_ASCEND_FLAT = "Flat";
-    public static final String NO_ASCEND_BUFFER = "Buffer";
+    public static final String KEEP_Y_NONE = "None";
+    public static final String KEEP_Y_ON = "On";
+    public static final String KEEP_Y_JUMP_KEY = "Jump Key";
 
     public static final String TOWER_NORMAL = "Normal";
     public static final String TOWER_STOP = "Stop";
@@ -39,7 +40,7 @@ public final class ScaffoldSettings {
     private static final String RENDER_GROUP = "Render";
     private static final String SNEAKING_GROUP = "Sneaking";
     private static final String SPRINT_GROUP = "Allow sprint";
-    private static final String NO_ASCEND_GROUP = "No ascend";
+    private static final String KEEP_Y_GROUP = "Keep Y";
     private static final String TOWER_GROUP = "Tower";
     private static final String PREDICTION_GROUP = "Prediction";
 
@@ -70,9 +71,7 @@ public final class ScaffoldSettings {
     public final SliderSetting earlySneak;
     public final SliderSetting sneakSpeed;
     public final BooleanSetting allowSprint;
-    public final BooleanSetting noAscendEnabled;
-    public final ModeSetting noAscendMode;
-    public final KeySetting noAscendBind;
+    public final ModeSetting keepY;
     public final BooleanSetting autoJump;
     public final BooleanSetting ascendOnJump;
     public final BooleanSetting towerEnabled;
@@ -132,12 +131,12 @@ public final class ScaffoldSettings {
 
         allowSprint = grouped(new BooleanSetting("Allow Sprint", true), SPRINT_GROUP);
 
-        noAscendEnabled = grouped(new BooleanSetting("No Ascend", false), NO_ASCEND_GROUP);
-        noAscendMode = grouped(new ModeSetting("No Ascend Mode",
-                new String[]{NO_ASCEND_FLAT, NO_ASCEND_BUFFER}, 0), NO_ASCEND_GROUP);
-        noAscendBind = grouped(new KeySetting("No Ascend Bind", KeySetting.NONE), NO_ASCEND_GROUP);
-        autoJump = grouped(new BooleanSetting("Auto Jump", true), NO_ASCEND_GROUP);
-        ascendOnJump = grouped(new BooleanSetting("Ascend on Jump", true), NO_ASCEND_GROUP);
+        // Keep Y holds the bridge on the level it started on. Jump Key lets go of that level
+        // while the jump key is down, so a step up is a deliberate jump.
+        keepY = grouped(new ModeSetting("Keep Y",
+                new String[]{KEEP_Y_NONE, KEEP_Y_ON, KEEP_Y_JUMP_KEY}, 0), KEEP_Y_GROUP);
+        autoJump = grouped(new BooleanSetting("Auto Jump", true), KEEP_Y_GROUP);
+        ascendOnJump = grouped(new BooleanSetting("Ascend on Jump", true), KEEP_Y_GROUP);
 
         towerEnabled = grouped(new BooleanSetting("Tower", false), TOWER_GROUP);
         towerBind = grouped(new KeySetting("Tower Bind", KeySetting.NONE), TOWER_GROUP);
@@ -205,10 +204,9 @@ public final class ScaffoldSettings {
             return safeWalkSneak.getValue();
         }
         if (setting == allowSprint) return mode().has(ScaffoldMode.CAP_SPRINT);
-        if (setting == noAscendEnabled) return mode().has(ScaffoldMode.CAP_NO_ASCEND);
-        if (setting == noAscendMode || setting == noAscendBind || setting == autoJump
-                || setting == ascendOnJump) {
-            return noAscendEnabled.getValue() && mode().has(ScaffoldMode.CAP_NO_ASCEND);
+        if (setting == keepY) return mode().has(ScaffoldMode.CAP_KEEP_Y);
+        if (setting == autoJump || setting == ascendOnJump) {
+            return isKeepY() && mode().has(ScaffoldMode.CAP_KEEP_Y);
         }
         if (setting == towerEnabled) return mode().has(ScaffoldMode.CAP_TOWER);
         if (setting == towerBind) return towerEnabled.getValue();
@@ -331,16 +329,12 @@ public final class ScaffoldSettings {
         return allowSprint.getValue() && mode().has(ScaffoldMode.CAP_SPRINT);
     }
 
-    public boolean isNoAscend() {
-        return noAscendEnabled.getValue() && mode().has(ScaffoldMode.CAP_NO_ASCEND);
+    public boolean isKeepY() {
+        return !KEEP_Y_NONE.equals(keepY.getValue()) && mode().has(ScaffoldMode.CAP_KEEP_Y);
     }
 
-    public String getNoAscendMode() {
-        return noAscendMode.getValue();
-    }
-
-    public boolean isNoAscendKeyDown() {
-        return noAscendBind.isDown();
+    public boolean isKeepYJumpKey() {
+        return KEEP_Y_JUMP_KEY.equals(keepY.getValue());
     }
 
     public boolean isAutoJump() {

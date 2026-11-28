@@ -14,7 +14,7 @@ import net.minecraft.client.entity.EntityPlayerSP;
 public abstract class ScaffoldMode {
 
     public static final int CAP_SPRINT = 0x2;
-    public static final int CAP_NO_ASCEND = 0x4;
+    public static final int CAP_KEEP_Y = 0x4;
     public static final int CAP_TOWER = 0x8;
     public static final int CAP_TOWER_MOVEMENT = 0x10;
     public static final int CAP_EXTEND = 0x20;
@@ -80,7 +80,7 @@ public abstract class ScaffoldMode {
         return false;
     }
 
-    public boolean canNoAscend() {
+    public boolean canKeepY() {
         return true;
     }
 

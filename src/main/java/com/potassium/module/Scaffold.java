@@ -97,7 +97,7 @@ public class Scaffold extends Module {
     private final Random random = new Random();
 
     private int baseY = Integer.MIN_VALUE;
-    private boolean noAscendActive;
+    private boolean keepYActive;
     public PlacementTarget lastPlacement;
     private PlacementTarget placement;
     private boolean placeReady;
@@ -157,8 +157,8 @@ public class Scaffold extends Module {
         baseY = value;
     }
 
-    public boolean isNoAscendActive() {
-        return noAscendActive;
+    public boolean isKeepYActive() {
+        return keepYActive;
     }
 
     /**
@@ -203,10 +203,6 @@ public class Scaffold extends Module {
         float movement = MathHelper.wrapAngleTo180_float(moveYaw());
         float aim = MathHelper.wrapAngleTo180_float(getAimYaw());
         return Math.abs(MathHelper.wrapAngleTo180_float(movement - aim));
-    }
-
-    public String noAscendMode() {
-        return options.getNoAscendMode();
     }
 
     public boolean isAboveBuildLimit(int y) {
@@ -554,7 +550,7 @@ public class Scaffold extends Module {
         }
 
         updateBaseY(player);
-        noAscendActive = computeNoAscend(true);
+        keepYActive = computeKeepY();
 
         // The predictor is anchored on the last target, not on the aim as it steps toward it,
         // so the face it picks does not change while the body is still turning.
@@ -638,19 +634,15 @@ public class Scaffold extends Module {
     }
 
     /**
-     * No ascend: keep the bridge flat by refusing the upward faces once a jump has taken the
-     * feet a block above the level the bridge is on.
+     * Keep Y: the bridge holds the level it started on by refusing the upward faces. Jump Key
+     * mode lets go of the level while the jump key is held, so the only way to ascend is to
+     * jump deliberately.
      */
-    private boolean computeNoAscend(boolean retainAirborne) {
-        if (!options.isNoAscend()) return false;
-        if (!currentMode().canNoAscend()) return false;
-        EntityPlayerSP player = mc.thePlayer;
-        if (player == null) return false;
-        boolean force = retainAirborne && noAscendActive && !player.onGround;
-        if (isJumpKeyDown()) return false;
-        // OpenAdjust: a bound key has to be held, an unbound one keeps no-ascend on for as
-        // long as the player is not jumping.
-        return options.isNoAscendKeyDown() || force || !options.noAscendBind.isBound();
+    private boolean computeKeepY() {
+        if (!options.isKeepY()) return false;
+        if (!currentMode().canKeepY()) return false;
+        if (options.isKeepYJumpKey() && isJumpKeyDown()) return false;
+        return true;
     }
 
     private boolean canPlaceNow() {
@@ -1006,7 +998,7 @@ public class Scaffold extends Module {
 
         currentMode().onTickStart(player);
 
-        if (noAscendActive && options.isAutoJump() && currentMode().canAutoJump()
+        if (keepYActive && options.isAutoJump() && currentMode().canAutoJump()
                 && player.onGround && !isTowerKeyDown() && isMoving()
                 && !player.isSneaking()) {
             player.jump();
@@ -1046,7 +1038,7 @@ public class Scaffold extends Module {
     public void onEnable() {
         EntityPlayerSP player = mc.thePlayer;
         baseY = player == null ? Integer.MIN_VALUE : MathHelper.floor_double(player.posY);
-        noAscendActive = false;
+        keepYActive = false;
         placement = null;
         lastPlacement = null;
         placeReady = false;

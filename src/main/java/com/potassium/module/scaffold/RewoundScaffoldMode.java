@@ -91,7 +91,7 @@ public final class RewoundScaffoldMode extends ScaffoldMode {
         if (player == null || mc.theWorld == null) return false;
         if (MathHelper.floor_double(player.posY) >= 256) return false;
         if (player.isPotionActive(Potion.jump)) return false;
-        if (module.isNoAscendActive()) return false;
+        if (module.isKeepYActive()) return false;
         return true;
     }
 

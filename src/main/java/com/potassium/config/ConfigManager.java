@@ -22,7 +22,7 @@ import java.util.Map;
 public class ConfigManager {
 
     private static final String CONFIG_VERSION_KEY = "potassium.configVersion";
-    private static final String CONFIG_VERSION = "12";
+    private static final String CONFIG_VERSION = "13";
 
     private final File file;
 
@@ -399,6 +399,11 @@ public class ConfigManager {
         migrateAntiKnockbackScale(values, "AntiKnockback.Vertical");
         migrateScaffoldTower(values);
         if (configVersion < 12) migrateScaffoldOptions(values);
+        // No Ascend is Keep Y now: an enabled guard carries over as On. Its bind and its
+        // Flat/Buffer mode are gone, and Jump Key is a new choice with no old equivalent.
+        if (configVersion < 13 && "true".equalsIgnoreCase(values.get("Scaffold.No Ascend"))) {
+            values.putIfAbsent("Scaffold.Keep Y", "1");
+        }
         // KillAura and LeftClicker use a CPS range instead of a single number; RightClicker's
         // CPS control is now the same two-handle slider. A single CPS becomes a range whose
         // ends meet, which preserves its old fixed value.

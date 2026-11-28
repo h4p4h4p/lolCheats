@@ -40,7 +40,7 @@ public final class HypixelScaffoldMode extends ScaffoldMode {
     }
 
     @Override
-    public boolean canNoAscend() {
+    public boolean canKeepY() {
         EntityPlayerSP player = mc.thePlayer;
         return player == null || !player.isPotionActive(Potion.moveSpeed);
     }
@@ -91,7 +91,7 @@ public final class HypixelScaffoldMode extends ScaffoldMode {
             case NONE:
             case GROUND:
             case FORWARD:
-                if (module.isNoAscendActive() && !willLandNextTick(player)) {
+                if (module.isKeepYActive() && !willLandNextTick(player)) {
                     stage = Stage.FORWARD;
                     return true;
                 }
@@ -190,7 +190,7 @@ public final class HypixelScaffoldMode extends ScaffoldMode {
     public void onPlace(PlacementTarget placement) {
         if (!module.getOptions().isTower() || towering) return;
         EntityPlayerSP player = mc.thePlayer;
-        if (player == null || module.isNoAscendActive()) return;
+        if (player == null || module.isKeepYActive()) return;
         if (placement.placedPos.getY() != MathHelper.floor_double(player.posY) - 1) return;
         towering = true;
         module.holdInput();

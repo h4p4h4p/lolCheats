@@ -57,28 +57,22 @@ public final class PlacementPredictor {
 
             double heightAbove = player.posY - module.getBaseY();
             boolean lowOnly = false;
-            boolean airborneOk = false;
             boolean buffering = false;
             boolean downward = false;
 
             if (mode.towering) {
                 lowOnly = mode.isTowerLowOnly();
-            } else if (module.isNoAscendActive()) {
+            } else if (module.isKeepYActive()) {
                 if (module.skipBaseYUpdate) {
                     // A block is pending under the feet: predict against the bridge's own level,
                     // not against the feet the pending block is about to hold up.
                     downward = true;
                 } else if (!mode.isAboveBuildLimit(MathHelper.floor_double(player.posY))) {
                     boolean falling = player.fallDistance > 0.0F;
-                    if (module.noAscendMode() == ScaffoldSettings.NO_ASCEND_BUFFER && falling) {
-                        double next = module.getBaseY() + 1.0D;
-                        lowOnly = next > player.posY + player.motionY && player.posY >= next;
-                    }
                     buffering = falling;
                     downward = !falling;
                 } else {
                     buffering = true;
-                    airborneOk = true;
                 }
             }
 
@@ -125,7 +119,7 @@ public final class PlacementPredictor {
             }
 
             if (settings.isStableYaw() && settings.isRotationsEnabled() && ground
-                    && !module.isJumping() && !mode.towering && !module.isNoAscendActive()) {
+                    && !module.isJumping() && !mode.towering && !module.isKeepYActive()) {
                 PlacementTarget solved = solver.solveAlongPath(
                         player, sorted, path, currentYaw, currentPitch);
                 if (solved != null) return accept(solved, tick);
@@ -152,19 +146,15 @@ public final class PlacementPredictor {
                 boolean pending = false;
                 if (facing == EnumFacing.UP) {
                     if (!buffering && mode.isAboveBuildLimit(pos.getY())) continue;
-                    if (module.isNoAscendActive() && !lowOnly) {
+                    if (module.isKeepYActive() && !lowOnly) {
                         if (heightAbove < 1.0D || heightAbove >= 2.0D) continue;
                         if (module.skipBaseYUpdate) continue;
                         if (!buffering) continue;
-                        if (!airborneOk && ScaffoldSettings.NO_ASCEND_BUFFER.equals(module.noAscendMode())
-                                && !landsNextTick(position, pos)) {
-                            continue;
-                        }
                         pending = true;
                     } else if (lowOnly) {
                         pending = true;
                     }
-                } else if (!module.isNoAscendActive() || downward) {
+                } else if (!module.isKeepYActive() || downward) {
                     if (lowOnly) pending = true;
                 } else {
                     BlockPos below = new BlockPos(player.posX, module.getBaseY() - 1.0D, player.posZ);
@@ -248,18 +238,6 @@ public final class PlacementPredictor {
         PlacementTarget pending = module.lastPlacement;
         if (pending == null || pending.placedPos == null) return null;
         return pending.placedPos.getY() > path.get(0).y ? null : pending.placedPos;
-    }
-
-    /**
-     * OpenAdjust's buffer gate: while the no-ascend buffer is on, a cell the feet are not about
-     * to drop into is not worth a click.
-     */
-    private boolean landsNextTick(Vec3 position, BlockPos pos) {
-        EntityPlayerSP player = mc.thePlayer;
-        if (player == null) return false;
-        Vec3 next = new Vec3(position.xCoord + player.motionX,
-                position.yCoord + player.motionY, position.zCoord + player.motionZ);
-        return module.playerBoxAt(next).intersectsWith(PlacementFinder.blockBox(pos));
     }
 
     private double preferredDistance(Vec3 from, BlockPos pos, List<BlockPos> preferred) {
