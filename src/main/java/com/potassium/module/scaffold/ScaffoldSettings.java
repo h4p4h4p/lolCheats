@@ -37,7 +37,7 @@ public final class ScaffoldSettings {
     private static final String ADDONS_GROUP = "Addons";
     private static final String CLIENTSIDE_GROUP = "Clientside";
     private static final String RENDER_GROUP = "Render";
-    private static final String SAFE_WALK_GROUP = "Safe walk";
+    private static final String SNEAKING_GROUP = "Sneaking";
     private static final String SPRINT_GROUP = "Allow sprint";
     private static final String NO_ASCEND_GROUP = "No ascend";
     private static final String TOWER_GROUP = "Tower";
@@ -65,10 +65,10 @@ public final class ScaffoldSettings {
     public final BooleanSetting changeSlot;
     public final BooleanSetting waitForClick;
     public final SliderSetting extend;
-    public final BooleanSetting safeWalkEnabled;
     public final BooleanSetting safeWalkSneak;
     public final SliderSetting unsneakDelay;
     public final SliderSetting earlySneak;
+    public final SliderSetting sneakSpeed;
     public final BooleanSetting allowSprint;
     public final BooleanSetting noAscendEnabled;
     public final ModeSetting noAscendMode;
@@ -122,10 +122,13 @@ public final class ScaffoldSettings {
         waitForClick = grouped(new BooleanSetting("Wait for Click", false), ADDONS_GROUP);
         extend = grouped(new SliderSetting("Extend", 0, 0, 3, 1), ADDONS_GROUP);
 
-        safeWalkEnabled = grouped(new BooleanSetting("Safe Walk", false), SAFE_WALK_GROUP);
-        safeWalkSneak = grouped(new BooleanSetting("Sneak", false), SAFE_WALK_GROUP);
-        unsneakDelay = grouped(new SliderSetting("Un-sneak Delay", 0, 0, 5, 1), SAFE_WALK_GROUP);
-        earlySneak = grouped(new SliderSetting("Early Sneak", 0, 0, 5, 1), SAFE_WALK_GROUP);
+        safeWalkSneak = grouped(new BooleanSetting("Sneak", false), SNEAKING_GROUP);
+        unsneakDelay = grouped(new SliderSetting("Un-sneak Delay", 0, 0, 5, 1), SNEAKING_GROUP);
+        earlySneak = grouped(new SliderSetting("Early Sneak", 0, 0, 5, 1), SNEAKING_GROUP);
+        // Walk speed while the module holds the sneak key: vanilla's 0.3 fraction is divided
+        // out and this one applied instead, so 1 walks at full speed and 0.2 creeps.
+        sneakSpeed = grouped(new SliderSetting("Sneak Speed", 0.2, 0.2, 1.0, 0.05),
+                SNEAKING_GROUP);
 
         allowSprint = grouped(new BooleanSetting("Allow Sprint", true), SPRINT_GROUP);
 
@@ -198,9 +201,7 @@ public final class ScaffoldSettings {
             if (setting == snap) return mode().canSnap();
             return true;
         }
-        if (setting == safeWalkSneak || setting == unsneakDelay || setting == earlySneak) {
-            if (!safeWalkEnabled.getValue()) return false;
-            if (setting == safeWalkSneak) return true;
+        if (setting == unsneakDelay || setting == earlySneak || setting == sneakSpeed) {
             return safeWalkSneak.getValue();
         }
         if (setting == allowSprint) return mode().has(ScaffoldMode.CAP_SPRINT);
@@ -310,10 +311,6 @@ public final class ScaffoldSettings {
         return extend.getValue();
     }
 
-    public boolean isSafeWalk() {
-        return safeWalkEnabled.getValue();
-    }
-
     public boolean isSafeWalkSneak() {
         return safeWalkSneak.getValue();
     }
@@ -324,6 +321,10 @@ public final class ScaffoldSettings {
 
     public double getEarlySneak() {
         return earlySneak.getValue();
+    }
+
+    public double getSneakSpeed() {
+        return sneakSpeed.getValue();
     }
 
     public boolean isAllowSprint() {
