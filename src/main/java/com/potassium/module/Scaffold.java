@@ -6,26 +6,20 @@ import com.potassium.module.scaffold.PlacementTarget;
 import com.potassium.module.scaffold.RotationModel;
 import com.potassium.module.scaffold.SafeWalk;
 import com.potassium.module.scaffold.ScaffoldMode;
+import com.potassium.module.scaffold.ScaffoldRender;
 import com.potassium.module.scaffold.ScaffoldSettings;
+import com.potassium.module.scaffold.ScaffoldSlots;
 import com.potassium.settings.Setting;
 import com.potassium.util.ClickArbiter;
 import com.potassium.util.CombatArbiter;
-import com.potassium.util.InventoryStateTracker;
 import com.potassium.util.RotationManager;
 import com.potassium.util.RotationUtil;
-import com.potassium.util.RenderUtil;
 import com.potassium.util.SilentLook;
 import com.potassium.util.SlotSpoofer;
-import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
-import net.minecraft.client.renderer.GlStateManager;
-import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.settings.KeyBinding;
-import net.minecraft.init.Blocks;
-import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
-import net.minecraft.network.play.client.C09PacketHeldItemChange;
 import net.minecraft.potion.Potion;
 import net.minecraft.util.AxisAlignedBB;
 import net.minecraft.util.BlockPos;
@@ -35,20 +29,15 @@ import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.Vec3;
 import net.minecraft.world.WorldSettings;
 import net.minecraftforge.client.event.MouseEvent;
-import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 import org.lwjgl.input.Keyboard;
-import org.lwjgl.opengl.GL11;
 
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
-import java.util.Set;
 
 /**
  * OpenAdjust's scaffold, ported onto this client's rotation and click plumbing.
@@ -67,33 +56,13 @@ import java.util.Set;
  */
 public class Scaffold extends Module {
 
-    // Blocks that must never be clicked for a bridge: a container opens instead, and a
-    // gravity block or a web would not stay where it was put.
-    private static final Set<Block> BLACKLIST = new HashSet<>(Arrays.asList(
-            Blocks.chest,
-            Blocks.trapped_chest,
-            Blocks.ender_chest,
-            Blocks.crafting_table,
-            Blocks.furnace,
-            Blocks.lit_furnace,
-            Blocks.anvil,
-            Blocks.brewing_stand,
-            Blocks.enchanting_table,
-            Blocks.dispenser,
-            Blocks.dropper,
-            Blocks.hopper,
-            Blocks.beacon,
-            Blocks.tnt,
-            Blocks.web,
-            Blocks.sand,
-            Blocks.gravel
-    ));
-
     private final Minecraft mc = Minecraft.getMinecraft();
     private final ScaffoldSettings options = new ScaffoldSettings(this);
     private final PlacementFinder placementFinder = new PlacementFinder(this);
     private final PlacementPredictor placementScanner = new PlacementPredictor(this);
     private final SafeWalk safeWalk = new SafeWalk(this);
+    private final ScaffoldSlots slots = new ScaffoldSlots(this);
+    private final ScaffoldRender renderer = new ScaffoldRender(this);
     private final Random random = new Random();
 
     private int baseY = Integer.MIN_VALUE;
@@ -113,21 +82,12 @@ public class Scaffold extends Module {
     private float aimPitch = Float.NaN;
     private boolean firstTurn = true;
     private float rotationJitter;
-    private int originalSlot = -1;
-    private boolean slotChanged;
     /** Blocks placed since enable: the HUD's count and the prediction's warmup. */
     private int placedBlocks;
     private int placementsSinceEnable;
     private long nextClickTime;
     private boolean sprintKeySuppressed;
-    /** OpenAdjust's render anchors: the cell placed into, and the block that was clicked. */
-    private BlockPos lastPlaceBox;
-    private BlockPos lastPlacePos;
     private static boolean sprintSuppressed;
-
-    /** OpenAdjust's placement colours: the block placed, and the block that was clicked. */
-    private static final int PLACED_COLOR = 0x3CC87820;
-    private static final int CLICKED_COLOR = 0x3C0ADC20;
 
     public Scaffold() {
         super("Scaffold", Category.MOVEMENT);
@@ -419,18 +379,7 @@ public class Scaffold extends Module {
 
     /** Blocks the hotbar can still place, or the creative sentinel for unlimited. */
     public int placeableBlocks() {
-        EntityPlayerSP player = mc.thePlayer;
-        if (player == null) return 0;
-        if (mc.playerController != null
-                && mc.playerController.getCurrentGameType() == WorldSettings.GameType.CREATIVE) {
-            return Integer.MAX_VALUE;
-        }
-        int total = 0;
-        for (int slot = 0; slot < 9; slot++) {
-            ItemStack stack = player.inventory.mainInventory[slot];
-            if (isPlaceable(stack)) total += stack.stackSize;
-        }
-        return total;
+        return slots.placeableBlocks();
     }
 
     /**
@@ -560,7 +509,7 @@ public class Scaffold extends Module {
         if (ground == null) ticksSincePlace++;
 
         boolean nearGround = ground != null && ground < 5;
-        boolean hasBlock = selectBlock(nearGround);
+        boolean hasBlock = slots.selectBlock(nearGround);
         validSlotTicks = hasBlock ? validSlotTicks + 1 : 0;
         // OpenAdjust waits two ticks on the block slot before placing, so a scroll or a
         // hotbar press that just landed has the slot it needs by the time the click goes.
@@ -575,8 +524,7 @@ public class Scaffold extends Module {
                 placement = placementScanner.lastResult;
                 if (placement != null) {
                     lastPlacement = placement;
-                    lastPlacePos = placement.pos;
-                    lastPlaceBox = placement.placedPos;
+                    renderer.setAnchors(placement.placedPos, placement.pos);
                 }
             }
         } else {
@@ -788,7 +736,7 @@ public class Scaffold extends Module {
         if (swap) SlotSpoofer.swapClientToServer();
         try {
             ItemStack held = player.getHeldItem();
-            if (!isPlaceable(held)) return;
+            if (!slots.isPlaceable(held)) return;
 
             mc.objectMouseOver = new MovingObjectPosition(target.hitVec, target.facing, target.pos);
             if (mc.playerController.onPlayerRightClick(player, mc.theWorld, held,
@@ -811,71 +759,14 @@ public class Scaffold extends Module {
     }
 
     /**
-     * The stack placement will use. With a silent switch the server holds the block slot while
-     * the client still shows the player's own item, so the server's slot is what decides
-     * whether there is anything to place.
-     */
-    private ItemStack heldForPlacement(EntityPlayerSP player) {
-        return SlotSpoofer.active() ? InventoryStateTracker.heldStack() : player.getHeldItem();
-    }
-
-    /**
      * Vanilla treats a held right click as a second placement source. The cooldown is pinned
      * above zero every tick while a block is held, so vanilla's own right-click path never runs
      * beside this module's. The mouse press is cancelled for the same reason.
      */
     private void suppressVanillaUse() {
         EntityPlayerSP player = mc.thePlayer;
-        if (player == null || !isPlaceable(heldForPlacement(player))) return;
+        if (player == null || !slots.isPlaceable(slots.heldForPlacement(player))) return;
         ClickArbiter.pinVanillaDelay(4);
-    }
-
-    // ---- Render -------------------------------------------------------------
-
-    /**
-     * OpenAdjust's block placement render: the cell the last block went into, and the block
-     * that was clicked to place it, each drawn as a filled unit cube with an outline.
-     */
-    @SubscribeEvent
-    public void onRenderWorld(RenderWorldLastEvent event) {
-        if (!isEnabled() || !options.isBlockPlacements()) return;
-        if (lastPlaceBox == null || lastPlacePos == null) return;
-        if (mc.theWorld == null || mc.getRenderManager() == null) return;
-
-        double viewX = mc.getRenderManager().viewerPosX;
-        double viewY = mc.getRenderManager().viewerPosY;
-        double viewZ = mc.getRenderManager().viewerPosZ;
-
-        GlStateManager.disableTexture2D();
-        GlStateManager.enableBlend();
-        GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
-        GlStateManager.disableDepth();
-        GlStateManager.disableCull();
-        GL11.glEnable(GL11.GL_LINE_SMOOTH);
-
-        Tessellator tessellator = Tessellator.getInstance();
-        drawCell(tessellator, lastPlaceBox, viewX, viewY, viewZ, PLACED_COLOR);
-        drawCell(tessellator, lastPlacePos, viewX, viewY, viewZ, CLICKED_COLOR);
-
-        GL11.glDisable(GL11.GL_LINE_SMOOTH);
-        GlStateManager.enableCull();
-        GlStateManager.enableDepth();
-        GlStateManager.disableBlend();
-        GlStateManager.enableTexture2D();
-    }
-
-    private void drawCell(Tessellator tessellator, BlockPos pos,
-                          double viewX, double viewY, double viewZ, int color) {
-        double x = pos.getX() - viewX;
-        double y = pos.getY() - viewY;
-        double z = pos.getZ() - viewZ;
-        int r = (color >> 16) & 0xFF;
-        int g = (color >> 8) & 0xFF;
-        int b = color & 0xFF;
-        int a = (color >>> 24) & 0xFF;
-        RenderUtil.drawFilledBox(tessellator, x, y, z, x + 1.0D, y + 1.0D, z + 1.0D, r, g, b, a);
-        RenderUtil.drawOutlinedBox(tessellator,
-                new AxisAlignedBB(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), r, g, b, a);
     }
 
     @SubscribeEvent
@@ -884,88 +775,10 @@ public class Scaffold extends Module {
         if (event.button != 1 || !event.buttonstate) return;
         EntityPlayerSP player = mc.thePlayer;
         if (player == null) return;
-        if (isPlaceable(heldForPlacement(player))) event.setCanceled(true);
+        if (slots.isPlaceable(slots.heldForPlacement(player))) event.setCanceled(true);
     }
 
-    // ---- Hotbar -------------------------------------------------------------
-
-    private boolean selectBlock(boolean force) {
-        EntityPlayerSP player = mc.thePlayer;
-        if (player == null) return false;
-        // A hotbar key sends its own C09, which ends the silent switch from the server's side.
-        SlotSpoofer.syncWithServer();
-        boolean usable = isPlaceable(heldForPlacement(player));
-        if (usable) return true;
-        if (!options.isChangeSlot()) return false;
-
-        int slot = findBlockSlot(player);
-        if (slot < 0) return false;
-        if (!force && !slotChanged) return false;
-
-        if (options.isClientsideSwap()) {
-            // The server is told about the block slot while the client keeps showing the
-            // item the player picked; the swap happens per placement, in executePlacement.
-            if (!SlotSpoofer.active() || SlotSpoofer.serverSlot() != slot) SlotSpoofer.enable(slot);
-            slotChanged = true;
-            return true;
-        }
-
-        if (originalSlot < 0) originalSlot = player.inventory.currentItem;
-        player.inventory.currentItem = slot;
-        sendSlot(slot);
-        slotChanged = true;
-        return true;
-    }
-
-    private int findBlockSlot(EntityPlayerSP player) {
-        int bestSlot = -1;
-        int bestSize = 0;
-        for (int i = 0; i < 9; i++) {
-            ItemStack stack = player.inventory.mainInventory[i];
-            if (!isPlaceable(stack) || stack.stackSize <= bestSize) continue;
-            bestSlot = i;
-            bestSize = stack.stackSize;
-        }
-        return bestSlot;
-    }
-
-    private boolean isPlaceable(ItemStack stack) {
-        if (stack == null || stack.stackSize <= 0 || !(stack.getItem() instanceof ItemBlock)) {
-            return false;
-        }
-        Block block = ((ItemBlock) stack.getItem()).getBlock();
-        if (BLACKLIST.contains(block)) return false;
-        if (!block.getMaterial().isSolid()) return false;
-        return block.getBlockBoundsMaxX() - block.getBlockBoundsMinX() == 1.0D
-                && block.getBlockBoundsMaxY() - block.getBlockBoundsMinY() == 1.0D
-                && block.getBlockBoundsMaxZ() - block.getBlockBoundsMinZ() == 1.0D;
-    }
-
-    private void sendSlot(int slot) {
-        InventoryStateTracker.noteSlot(slot);
-        if (mc.getNetHandler() != null) {
-            mc.getNetHandler().addToSendQueue(new C09PacketHeldItemChange(slot));
-        }
-    }
-
-    private void restoreSlot(EntityPlayerSP player) {
-        if (SlotSpoofer.active()) {
-            SlotSpoofer.disable();
-            originalSlot = -1;
-            slotChanged = false;
-            return;
-        }
-        if (originalSlot < 0) return;
-        int slot = originalSlot;
-        originalSlot = -1;
-        slotChanged = false;
-        if (player != null) {
-            player.inventory.currentItem = slot;
-            sendSlot(slot);
-        }
-    }
-
-    // ---- Player tick: tower, no-ascend jump, sprint -------------------------
+    // ---- Player tick: tower, keep-y jump, sprint ---------------------------
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onPlayerTickStart(TickEvent.PlayerTickEvent event) {
@@ -1058,10 +871,8 @@ public class Scaffold extends Module {
         firstTurn = true;
         rotationJitter = 0.0F;
         if (SlotSpoofer.active()) SlotSpoofer.disable();
-        lastPlaceBox = null;
-        lastPlacePos = null;
-        originalSlot = -1;
-        slotChanged = false;
+        renderer.clear();
+        slots.reset();
         nextClickTime = 0L;
         sprintSuppressed = false;
         sprintKeySuppressed = false;
@@ -1073,7 +884,7 @@ public class Scaffold extends Module {
 
     @Override
     public void onDisable() {
-        restoreSlot(mc.thePlayer);
+        slots.restoreSlot(mc.thePlayer);
         safeWalk.reset();
         sprintSuppressed = false;
         if (sprintKeySuppressed) {

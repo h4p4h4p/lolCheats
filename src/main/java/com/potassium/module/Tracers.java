@@ -1,6 +1,7 @@
 package com.potassium.module;
 
 import com.potassium.settings.ColorSetting;
+import com.potassium.settings.ModeSetting;
 import com.potassium.settings.SliderSetting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.ScaledResolution;
@@ -21,7 +22,7 @@ import java.nio.IntBuffer;
 import java.util.Arrays;
 
 /**
- * Lines from the bottom of the screen to each player, drawn in the HUD pass.
+ * Lines from a screen anchor to each player, drawn in the HUD pass.
  *
  * <p>This used to be a switch inside ESP. It is its own module now so tracers can be drawn
  * without the boxes, and so the tracer colour and thickness no longer live in the box
@@ -35,9 +36,21 @@ public class Tracers extends Module {
 
     private static final int MAX_TRACERS = 512;
 
+    private static final String START_TOP = "Top";
+    private static final String START_CROSSHAIR = "Crosshair";
+    private static final String START_BOTTOM = "Bottom";
+
+    private static final String AIM_HEAD = "Head";
+    private static final String AIM_BODY = "Body";
+    private static final String AIM_LEGS = "Legs";
+
     private final ColorSetting colorSetting = new ColorSetting("Color", 0xFFF0A612);
     private final SliderSetting thicknessSetting =
             new SliderSetting("Thickness", 1.5, 0.5, 4.0, 0.1);
+    private final ModeSetting startSetting = new ModeSetting("Start From",
+            new String[]{START_TOP, START_CROSSHAIR, START_BOTTOM}, 2);
+    private final ModeSetting aimSetting = new ModeSetting("Aim Point",
+            new String[]{AIM_HEAD, AIM_BODY, AIM_LEGS}, 0);
     private final SliderSetting rangeSetting = new SliderSetting("Range", 64, 8, 256, 1);
 
     private final Minecraft mc = Minecraft.getMinecraft();
@@ -62,6 +75,8 @@ public class Tracers extends Module {
         super("Tracers", Category.RENDER);
         settings.add(colorSetting);
         settings.add(thicknessSetting);
+        settings.add(startSetting);
+        settings.add(aimSetting);
         settings.add(rangeSetting);
         MinecraftForge.EVENT_BUS.register(this);
     }
@@ -85,7 +100,7 @@ public class Tracers extends Module {
 
             double mx = entity.lastTickPosX + (entity.posX - entity.lastTickPosX) * event.partialTicks;
             double my = entity.lastTickPosY + (entity.posY - entity.lastTickPosY) * event.partialTicks
-                    + entity.height * 0.9D;
+                    + aimHeight(entity);
             double mz = entity.lastTickPosZ + (entity.posZ - entity.lastTickPosZ) * event.partialTicks;
 
             double dx = mx - camX;
@@ -108,6 +123,18 @@ public class Tracers extends Module {
         drawTargets();
     }
 
+    /** The part of the hitbox the line ends on: the eyes, the chest, or the shins. */
+    private double aimHeight(EntityPlayer entity) {
+        switch (aimSetting.getIndex()) {
+            case 1:
+                return entity.height * 0.5D;
+            case 2:
+                return entity.height * 0.2D;
+            default:
+                return entity.height * 0.9D;
+        }
+    }
+
     private void store(float x, float y) {
         if (targetCount == MAX_TRACERS) return;
         if (targetCount == targetsX.length) {
@@ -124,7 +151,17 @@ public class Tracers extends Module {
         if (targetCount == 0) return;
         ScaledResolution sr = new ScaledResolution(mc);
         float originX = sr.getScaledWidth() / 2f;
-        float originY = sr.getScaledHeight();
+        float originY;
+        switch (startSetting.getIndex()) {
+            case 0:
+                originY = 0.0F;
+                break;
+            case 1:
+                originY = sr.getScaledHeight() / 2f;
+                break;
+            default:
+                originY = sr.getScaledHeight();
+        }
 
         int color = colorSetting.getValue();
         float a = (color >>> 24) / 255.0F;
