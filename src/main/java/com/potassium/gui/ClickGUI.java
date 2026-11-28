@@ -1,11 +1,9 @@
 package com.potassium.gui;
 
 import com.potassium.Potassium;
-import com.potassium.hud.NotepadHudElement;
 import com.potassium.module.Category;
 import com.potassium.module.HUD;
 import com.potassium.module.Module;
-import com.potassium.module.Notepad;
 import com.potassium.util.GuiFont;
 import com.potassium.util.RenderUtil;
 import net.minecraft.client.Minecraft;
@@ -140,7 +138,6 @@ public class ClickGUI extends GuiScreen {
             } finally {
                 RenderUtil.setGuiTextScale(previousTextScale);
             }
-            drawNotepad();
         } finally {
             GuiFont.popScale();
             GlStateManager.popMatrix();
@@ -279,24 +276,6 @@ public class ClickGUI extends GuiScreen {
             }
         }
 
-        // The notepad floats above the panels, so it gets the click before them.
-        Notepad notepad = notepadModule();
-        NotepadHudElement notepadElement = notepadElement();
-        if (notepad != null && notepadElement != null && notepad.isEnabled()) {
-            float[] origin = notepadOrigin(notepadElement);
-            boolean over = mouseX >= origin[0] && mouseX <= origin[0] + notepad.getPanelWidth()
-                    && mouseY >= origin[1] && mouseY <= origin[1] + notepad.getPanelHeight();
-            if (over) {
-                if (mouseButton == 0) {
-                    ModeWidget.closeOpen();
-                    SelectWidget.closeOpen();
-                    searchField.unfocus();
-                    notepad.beginEditing();
-                }
-                return;
-            }
-            if (notepad.isEditing()) notepad.stopEditing();
-        }
 
         // A mode list swallows every click while it is open: pick, or dismiss without
         // letting the click through to the module row and toggle it. The list is laid out at
@@ -368,12 +347,6 @@ public class ClickGUI extends GuiScreen {
 
     @Override
     protected void keyTyped(char typedChar, int keyCode) throws IOException {
-        Notepad notepad = notepadModule();
-        if (notepad != null && notepad.isEnabled() && notepad.isEditing()) {
-            notepad.onKey(typedChar, keyCode);
-            return;
-        }
-
         if (keyCode == Keyboard.KEY_ESCAPE && ModeWidget.isOpen()) {
             ModeWidget.closeOpen();
             return;
@@ -431,37 +404,6 @@ public class ClickGUI extends GuiScreen {
         }
 
         super.keyTyped(typedChar, keyCode);
-    }
-
-    /** The notepad is positioned in HUD units; the ClickGUI draws in its own units. */
-    private float[] notepadOrigin(NotepadHudElement element) {
-        float scale = new ScaledResolution(mc).getScaleFactor() / PIXELS_PER_UNIT;
-        return new float[]{element.getX() * scale, element.getY() * scale};
-    }
-
-    private void drawNotepad() {
-        Notepad notepad = notepadModule();
-        NotepadHudElement element = notepadElement();
-        if (notepad == null || element == null || !notepad.isEnabled()) return;
-        float[] origin = notepadOrigin(element);
-        notepad.render(origin[0], origin[1], notepad.isEditing());
-    }
-
-    private Notepad notepadModule() {
-        if (Potassium.INSTANCE == null || Potassium.INSTANCE.moduleManager == null) return null;
-        Module module = Potassium.INSTANCE.moduleManager.getModule("Notepad");
-        return module instanceof Notepad ? (Notepad) module : null;
-    }
-
-    private NotepadHudElement notepadElement() {
-        return Potassium.INSTANCE == null || Potassium.INSTANCE.hudManager == null
-                ? null : Potassium.INSTANCE.hudManager.getNotepad();
-    }
-
-    @Override
-    public void onGuiClosed() {
-        Notepad notepad = notepadModule();
-        if (notepad != null) notepad.stopEditing();
     }
 
     public void close() {

@@ -54,7 +54,6 @@ public class ModuleManager {
         modules.add(new ViewModel());
         modules.add(new Rotations());
         modules.add(new HUD());
-        modules.add(new Notepad());
         modules.add(new MotionBlur());
         modules.add(new ClientSpoofer());
         modules.add(new Flight());

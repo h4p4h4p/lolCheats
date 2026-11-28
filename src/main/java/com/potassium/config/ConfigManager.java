@@ -109,8 +109,6 @@ public class ConfigManager {
         lines.add("Hud.potions.y=" + hud.getPotions().getStoredY());
         lines.add("Hud.keystrokes.x=" + hud.getKeystrokes().getStoredX());
         lines.add("Hud.keystrokes.y=" + hud.getKeystrokes().getStoredY());
-        lines.add("Hud.notepad.x=" + hud.getNotepad().getStoredX());
-        lines.add("Hud.notepad.y=" + hud.getNotepad().getStoredY());
         lines.add("Hud.textCount=" + hud.getTexts().size());
         for (int i = 0; i < hud.getTexts().size(); i++) {
             TextHudElement text = hud.getTexts().get(i);
@@ -155,8 +153,6 @@ public class ConfigManager {
         hud.getPotions().setY(intValue(values, "Hud.potions.y", hud.getPotions().getY()));
         hud.getKeystrokes().setX(intValue(values, "Hud.keystrokes.x", hud.getKeystrokes().getX()));
         hud.getKeystrokes().setY(intValue(values, "Hud.keystrokes.y", hud.getKeystrokes().getY()));
-        hud.getNotepad().setX(intValue(values, "Hud.notepad.x", hud.getNotepad().getX()));
-        hud.getNotepad().setY(intValue(values, "Hud.notepad.y", hud.getNotepad().getY()));
         if (values.containsKey("Hud.blinkText.x")) {
             hud.getBlinkText().setX(intValue(values, "Hud.blinkText.x",
                     hud.getBlinkText().getX()));
