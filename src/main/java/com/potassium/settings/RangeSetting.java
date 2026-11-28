@@ -14,6 +14,7 @@ public class RangeSetting extends Setting {
     private final double step;
     private double low;
     private double high;
+    private boolean typedBeyondRange;
 
     public RangeSetting(String name, double low, double high, double min, double max, double step) {
         super(name);
@@ -71,6 +72,36 @@ public class RangeSetting extends Setting {
     }
 
     /**
+     * Stores a typed pair exactly, without clamping it into min..max. The ends are still put
+     * in order, and a non-finite value is ignored rather than stored.
+     */
+    public void setRangeExact(double low, double high) {
+        if (Double.isNaN(low) || Double.isInfinite(low)
+                || Double.isNaN(high) || Double.isInfinite(high)) {
+            return;
+        }
+        this.low = Math.min(low, high);
+        this.high = Math.max(low, high);
+    }
+
+    /**
+     * Applies text the user typed. Only a setting that opted into it keeps values outside
+     * min..max; every other range still clamps, the way dragging it does.
+     */
+    public void applyTyped(double low, double high) {
+        if (typedBeyondRange) setRangeExact(low, high);
+        else setRange(low, high);
+    }
+
+    /**
+     * Lets typed text store values outside min..max, the way {@link SliderSetting#setValueExact}
+     * does. Dragging still clamps, so the slider itself stays bounded.
+     */
+    public void setTypedBeyondRange(boolean typedBeyondRange) {
+        this.typedBeyondRange = typedBeyondRange;
+    }
+
+    /**
      * A value between the two ends, the per-update draw LiquidBounce's float and int ranges
      * make: a speed set to 100-130 varies every tick instead of sitting on one number.
      */
@@ -103,15 +134,8 @@ public class RangeSetting extends Setting {
         }
         if (split < 0) return;
         try {
-            double parsedLow = Double.parseDouble(s.substring(0, split));
-            double parsedHigh = Double.parseDouble(s.substring(split + 1));
-            low = clamp(parsedLow);
-            high = clamp(parsedHigh);
-            if (low > high) {
-                double swap = low;
-                low = high;
-                high = swap;
-            }
+            applyTyped(Double.parseDouble(s.substring(0, split)),
+                    Double.parseDouble(s.substring(split + 1)));
         } catch (NumberFormatException ignored) {
         }
     }

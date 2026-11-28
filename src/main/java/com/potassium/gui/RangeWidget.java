@@ -215,9 +215,9 @@ public class RangeWidget extends Widget implements TextInput {
         try {
             if (split < 0) {
                 double value = Double.parseDouble(text);
-                setting.setRange(value, value);
+                setting.applyTyped(value, value);
             } else {
-                setting.setRange(Double.parseDouble(text.substring(0, split)),
+                setting.applyTyped(Double.parseDouble(text.substring(0, split)),
                         Double.parseDouble(text.substring(split + 1)));
             }
         } catch (NumberFormatException ignored) {

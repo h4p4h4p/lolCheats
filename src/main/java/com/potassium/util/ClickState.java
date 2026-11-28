@@ -17,6 +17,14 @@ public final class ClickState {
         return useTick != tick && attackTick != tick;
     }
 
+    /**
+     * A click after this tick's first one. The module that already took the attack side of
+     * the tick owns it, so only a use can still forbid another attack.
+     */
+    public static boolean canAttackExtra(int tick) {
+        return useTick != tick;
+    }
+
     public static boolean canUse(int tick) {
         return attackTick != tick;
     }

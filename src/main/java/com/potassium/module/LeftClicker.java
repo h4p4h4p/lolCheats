@@ -24,6 +24,11 @@ public class LeftClicker extends Module {
     public static final String MODE_NORMAL = "Normal";
     public static final String MODE_TRIGGER = "Trigger";
 
+    /** A client tick is 50 ms, so 20 CPS is exactly one click per tick. */
+    private static final double CPS_PER_TICK = 20.0D;
+    /** Typed CPS goes past the slider's 20, but a tick only carries so many clicks. */
+    private static final int MAX_CLICKS_PER_TICK = 4;
+
     // Old configs selected NCP as mode index 2. Without this it would clamp to Trigger.
     private final ModeSetting modeSetting = new ModeSetting("Mode",
             new String[]{MODE_NORMAL, MODE_TRIGGER}, 0) {
@@ -47,9 +52,13 @@ public class LeftClicker extends Module {
     private int lastAttackTick = -1;
     private int resumeBlockTick = -1;
     private double clickBudget = 1.0;
+    private int clickTick = -1;
+    private int clicksThisTick;
 
     public LeftClicker() {
         super("LeftClicker", Category.COMBAT);
+        // The slider stays capped at 20; typing a higher value is the only way past it.
+        cpsSetting.setTypedBeyondRange(true);
         settings.add(modeSetting);
         settings.add(weaponOnlySetting);
         settings.add(delaySetting);
@@ -139,10 +148,21 @@ public class LeftClicker extends Module {
         }
 
         if (now - pressTime < (long) delaySetting.getValue()) return;
-        if (tick == lastAttackTick) return;
-        if (!ClickState.canAttack(tick)) return;
 
-        if (clickDue()) {
+        if (clickTick != tick) {
+            clickTick = tick;
+            clicksThisTick = 0;
+        }
+
+        int allowed = maxClicksPerTick();
+        if (clicksThisTick >= allowed) return;
+        // The tick's first click has to be free, so an item use or another module's attack is
+        // never doubled up on. A later click only exists because this module took that tick.
+        if (clicksThisTick == 0 ? !ClickState.canAttack(tick) : !ClickState.canAttackExtra(tick)) {
+            return;
+        }
+
+        while (clicksThisTick < allowed && clickDue()) {
             EntityLivingBase hit = entityUnderCursor();
             if (hit != null && HitSelect.suppressing(hit)) {
                 HitSelect.fakeSwing();
@@ -153,6 +173,7 @@ public class LeftClicker extends Module {
             click();
             if (hit != null) HitSelect.noteHit(hit);
             lastAttackTick = tick;
+            clicksThisTick++;
         }
     }
 
@@ -169,8 +190,9 @@ public class LeftClicker extends Module {
 
     /**
      * Built-in tick spreader. A fraction of a click is banked every tick from the CPS setting, so
-     * attacks are paced across ticks instead of being rolled as a burst-prone chance. At most one
-     * attack can be released per tick, and leftover credit is capped so lag cannot cause a burst.
+     * attacks are paced across ticks instead of being rolled as a burst-prone chance. A tick
+     * releases no more than its allowance, and leftover credit is capped at that allowance so a
+     * stall cannot turn into a burst when the game resumes.
      */
     private boolean clickDue() {
         // The CPS range replaces the old Jitter percentage: every tick banks a fraction of a
@@ -178,11 +200,21 @@ public class LeftClicker extends Module {
         double cps = cpsSetting.random();
         if (cps <= 0.0) return false;
 
-        clickBudget += cps / 20.0;
+        clickBudget += cps / CPS_PER_TICK;
         if (clickBudget < 1.0) return false;
 
-        clickBudget = Math.min(1.0, clickBudget - 1.0);
+        clickBudget = Math.min(clickBudget - 1.0, maxClicksPerTick());
         return true;
+    }
+
+    /**
+     * Clicks this tick may carry. The slider stops at 20 CPS, which is one click per tick; a
+     * value typed past it buys whole extra clicks, up to what a tick can send at once.
+     */
+    private int maxClicksPerTick() {
+        double high = cpsSetting.getHigh();
+        if (high <= CPS_PER_TICK) return 1;
+        return Math.min(MAX_CLICKS_PER_TICK, (int) Math.ceil(high / CPS_PER_TICK));
     }
 
     private void blockHitClick() {
@@ -251,6 +283,8 @@ public class LeftClicker extends Module {
         pressTime = 0;
         lastAttackTick = -1;
         clickBudget = 1.0;
+        clickTick = -1;
+        clicksThisTick = 0;
     }
 
     @Override
