@@ -111,12 +111,12 @@ public class KillAura extends Module {
     private final RangeSetting cpsSetting = new RangeSetting("CPS", 12, 12, 1, 20, 1);
     private final ModeSetting smoothingSetting = new ModeSetting("Smoothing",
             new String[]{RotationUtil.SMOOTHING_LINEAR, RotationUtil.SMOOTHING_EXPONENTIAL,
-                    RotationUtil.SMOOTHING_LEGIT}, 0);
+                    RotationUtil.SMOOTHING_LEGIT, RotationUtil.SMOOTHING_ORGANIC}, 0);
     private final RangeSetting horizontalSpeedSetting =
             new RangeSetting("Horizontal Speed", 180, 180, 0, 180, 1);
     private final RangeSetting verticalSpeedSetting =
             new RangeSetting("Vertical Speed", 180, 180, 0, 180, 1);
-    /** OpenAdjust's Organic parameters, used when Smoothing is Legit. */
+    /** OpenAdjust's Organic parameters, used when Smoothing is Legit or Organic. */
     private final SliderSetting organicSpeedSetting =
             new SliderSetting("Max Angle", 60, 10, 180, 1);
     private final SliderSetting driftSetting =
@@ -706,7 +706,7 @@ public class KillAura extends Module {
         double cosPitch = Math.cos(pitchRadians);
         Vec3 direction = new Vec3(-Math.sin(yawRadians) * cosPitch, -Math.sin(pitchRadians),
                 Math.cos(yawRadians) * cosPitch);
-        double reach = reachSetting.getValue();
+        double reach = Reach.extend(reachSetting.getValue());
         Vec3 end = eyes.addVector(direction.xCoord * reach,
                 direction.yCoord * reach, direction.zCoord * reach);
 
@@ -1107,7 +1107,8 @@ public class KillAura extends Module {
     }
 
     private boolean isLegitSmoothing() {
-        return RotationUtil.SMOOTHING_LEGIT.equals(smoothingSetting.getValue());
+        return RotationUtil.SMOOTHING_LEGIT.equals(smoothingSetting.getValue())
+                || RotationUtil.SMOOTHING_ORGANIC.equals(smoothingSetting.getValue());
     }
 
     /**
@@ -1291,7 +1292,7 @@ public class KillAura extends Module {
         if (setting == smoothingSetting || setting == movementFixSetting) {
             return isSilentRotations();
         }
-        // Legit (OpenAdjust's Organic) sets its own turn speed and hand motion.
+        // Legit/Organic (OpenAdjust's hand model) sets its own turn speed and hand motion.
         if (setting == horizontalSpeedSetting || setting == verticalSpeedSetting) {
             return isSilentRotations() && !isLegitSmoothing();
         }

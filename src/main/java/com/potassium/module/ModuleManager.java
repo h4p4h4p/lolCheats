@@ -11,6 +11,8 @@ public class ModuleManager {
         modules.add(new Speed());
         modules.add(new Timer());
         modules.add(new Disabler());
+        modules.add(new FlagDetector());
+        modules.add(new HackerDetector());
         modules.add(new AutoSprint());
         modules.add(new MoreKB());
         modules.add(new NoSlowdown());
@@ -25,6 +27,8 @@ public class ModuleManager {
         modules.add(new LeftClicker());
         modules.add(new AntiBot());
         modules.add(new Criticals());
+        modules.add(new NoClickDelay());
+        modules.add(new Reach());
         modules.add(new RightClicker());
         modules.add(new FastPlace());
         modules.add(new ChestStealer());
@@ -38,6 +42,7 @@ public class ModuleManager {
         modules.add(new StorageESP());
         modules.add(new Scoreboard());
         modules.add(new Fullbright());
+        modules.add(new Ambiance());
         modules.add(new NoFOV());
         modules.add(new FreeLook());
         modules.add(new Freecam());
@@ -49,6 +54,9 @@ public class ModuleManager {
         modules.add(new Flight());
         modules.add(new AntiVoid());
         modules.add(new NoFall());
+        modules.add(new Step());
+        modules.add(new Regen());
+        modules.add(new AntiAFK());
         modules.add(new LocalConfigs());
     }
 

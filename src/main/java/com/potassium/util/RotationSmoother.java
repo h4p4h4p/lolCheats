@@ -100,9 +100,10 @@ public final class RotationSmoother {
         targetYaw = MathHelper.wrapAngleTo180_float(targetYaw);
         targetPitch = MathHelper.clamp_float(targetPitch, -90.0F, 90.0F);
 
-        // Legit is OpenAdjust's Organic model: its own speed limit, sine drift and random
-        // jitter, so the ramp and settled tremor below are not used on top of it.
-        if (RotationUtil.SMOOTHING_LEGIT.equals(smoothing)) {
+        // Legit/Organic is OpenAdjust's Organic model: its own speed limit, sine drift and
+        // random jitter, so the ramp and settled tremor below are not used on top of it.
+        if (RotationUtil.SMOOTHING_LEGIT.equals(smoothing)
+                || RotationUtil.SMOOTHING_ORGANIC.equals(smoothing)) {
             if (organic == null) setOrganic(60.0D, 1.2D, 0.12D);
             float[] next = organic.apply(yaw, pitch, targetYaw, targetPitch, 1.0F);
             yaw = MathHelper.wrapAngleTo180_float(next[0]);

@@ -12,6 +12,7 @@ import com.potassium.module.scaffold.ScaffoldSlots;
 import com.potassium.settings.Setting;
 import com.potassium.util.ClickArbiter;
 import com.potassium.util.CombatArbiter;
+import com.potassium.util.OrganicRotation;
 import com.potassium.util.RotationManager;
 import com.potassium.util.RotationUtil;
 import com.potassium.util.SilentLook;
@@ -82,6 +83,11 @@ public class Scaffold extends Module {
     private float aimPitch = Float.NaN;
     private boolean firstTurn = true;
     private float rotationJitter;
+    /** The Organic rotation mode's hand model; rebuilt when its sliders move or on enable. */
+    private OrganicRotation organicRotation;
+    private double organicSpeed;
+    private double organicDrift;
+    private double organicJitter;
     /** Blocks placed since enable: the HUD's count and the prediction's warmup. */
     private int placedBlocks;
     private int placementsSinceEnable;
@@ -625,16 +631,25 @@ public class Scaffold extends Module {
         }
         if (Float.isNaN(targetYaw) || Float.isNaN(targetPitch)) return;
 
-        RotationModel model = currentMode().placeRotationModel();
-        if (model == null) model = rotationModel();
-        float[] stepped = model.apply(aimYaw, aimPitch, targetYaw, targetPitch);
-        // Every look the server receives has to be a whole number of mouse counts from the
-        // camera, or a rotation check reads the delta as synthetic. OpenAdjust snaps its
-        // stepped rotation the same way before handing it to the packet.
-        float[] snapped = RotationUtil.snapToMouse(stepped[0], stepped[1],
-                SilentLook.cameraYaw(), SilentLook.cameraPitch());
-        aimYaw = snapped[0];
-        aimPitch = MathHelper.clamp_float(snapped[1], -90.0F, 90.0F);
+        RotationModel modeModel = currentMode().placeRotationModel();
+        boolean organic = modeModel == null && !options.isSnap()
+                && ScaffoldSettings.ROTATION_ORGANIC.equals(options.getRotationMode());
+        float[] stepped;
+        if (organic) {
+            // OrganicRotation already rounds every step onto the mouse grid from the angle it
+            // was given, so the outer snap below would move the aim twice.
+            stepped = organicRotation().apply(aimYaw, aimPitch, targetYaw, targetPitch, 1.0F);
+        } else {
+            RotationModel model = modeModel != null ? modeModel : rotationModel();
+            stepped = model.apply(aimYaw, aimPitch, targetYaw, targetPitch);
+            // Every look the server receives has to be a whole number of mouse counts from the
+            // camera, or a rotation check reads the delta as synthetic. OpenAdjust snaps its
+            // stepped rotation the same way before handing it to the packet.
+            stepped = RotationUtil.snapToMouse(stepped[0], stepped[1],
+                    SilentLook.cameraYaw(), SilentLook.cameraPitch());
+        }
+        aimYaw = stepped[0];
+        aimPitch = MathHelper.clamp_float(stepped[1], -90.0F, 90.0F);
         if (aimTarget == null) {
             if (Math.abs(MathHelper.wrapAngleTo180_float(aimYaw - targetYaw)) < 0.5F) aimYaw = targetYaw;
             if (Math.abs(aimPitch - targetPitch) < 0.5F) aimPitch = targetPitch;
@@ -643,6 +658,19 @@ public class Scaffold extends Module {
         RotationManager.request("Scaffold", CombatArbiter.PRIORITY_MOVEMENT,
                 aimYaw, aimPitch, SilentLook.MovementFix.NONE, false);
         currentMode().onPostRotation();
+    }
+
+    /** The Organic model, rebuilt only when its parameters change so its drift keeps phase. */
+    private OrganicRotation organicRotation() {
+        if (organicRotation == null || organicSpeed != options.getOrganicSpeed()
+                || organicDrift != options.getOrganicDrift()
+                || organicJitter != options.getOrganicJitter()) {
+            organicSpeed = options.getOrganicSpeed();
+            organicDrift = options.getOrganicDrift();
+            organicJitter = options.getOrganicJitter();
+            organicRotation = new OrganicRotation(organicSpeed, organicDrift, organicJitter);
+        }
+        return organicRotation;
     }
 
     private RotationModel rotationModel() {
@@ -877,6 +905,7 @@ public class Scaffold extends Module {
         sprintSuppressed = false;
         sprintKeySuppressed = false;
         safeWalk.reset();
+        organicRotation = null;
         placementFinder.solver().reset();
         placementScanner.lastResult = null;
         currentMode().reset();
@@ -897,6 +926,7 @@ public class Scaffold extends Module {
         placeReady = false;
         rotating = false;
         validSlotTicks = 0;
+        organicRotation = null;
         placementFinder.solver().reset();
         placementScanner.lastResult = null;
         currentMode().reset();

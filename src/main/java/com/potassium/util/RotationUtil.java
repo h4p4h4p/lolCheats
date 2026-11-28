@@ -42,6 +42,8 @@ public class RotationUtil {
     public static final String SMOOTHING_EXPONENTIAL = "Exponential";
     /** OpenAdjust's Organic model, shown under the name Legit. */
     public static final String SMOOTHING_LEGIT = "Legit";
+    /** The same OpenAdjust hand model, selected as its own mode. */
+    public static final String SMOOTHING_ORGANIC = "Organic";
 
     /**
      * Degrees a speed setting allows in one tick, the unit the game itself moves in. 180 is a

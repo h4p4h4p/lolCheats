@@ -25,6 +25,7 @@ public final class ScaffoldSettings {
     public static final String ROTATION_STEP = "Step";
     public static final String ROTATION_LINEAR = "Linear";
     public static final String ROTATION_INSTANT = "Instant";
+    public static final String ROTATION_ORGANIC = "Organic";
 
     public static final String KEEP_Y_NONE = "None";
     public static final String KEEP_Y_ON = "On";
@@ -58,6 +59,9 @@ public final class ScaffoldSettings {
     public final ModeSetting rotationMode;
     public final RangeSetting horizontalSpeed;
     public final RangeSetting verticalSpeed;
+    public final SliderSetting organicSpeed;
+    public final SliderSetting organicDrift;
+    public final SliderSetting organicJitter;
     public final BooleanSetting snap;
     public final BooleanSetting stableYaw;
     public final BooleanSetting raycast;
@@ -106,10 +110,18 @@ public final class ScaffoldSettings {
 
         rotationsEnabled = grouped(new BooleanSetting("Rotations", true), ROTATIONS_GROUP);
         rotationMode = grouped(new ModeSetting("Rotation Mode",
-                new String[]{ROTATION_STEP, ROTATION_LINEAR, ROTATION_INSTANT}, 0), ROTATIONS_GROUP);
+                new String[]{ROTATION_STEP, ROTATION_LINEAR, ROTATION_INSTANT, ROTATION_ORGANIC}, 0),
+                ROTATIONS_GROUP);
         horizontalSpeed = grouped(new RangeSetting("Horizontal Speed", 180, 180, 0, 180, 1),
                 ROTATIONS_GROUP);
         verticalSpeed = grouped(new RangeSetting("Vertical Speed", 180, 180, 0, 180, 1),
+                ROTATIONS_GROUP);
+        // OpenAdjust's Organic hand model, as a rotation mode of its own: speed limit, sine
+        // drift and jitter instead of the linear/step caps.
+        organicSpeed = grouped(new SliderSetting("Organic Speed", 60, 10, 180, 1), ROTATIONS_GROUP);
+        organicDrift = grouped(new SliderSetting("Organic Drift", 1.2, 0.5, 2.0, 0.1),
+                ROTATIONS_GROUP);
+        organicJitter = grouped(new SliderSetting("Organic Jitter", 0.12, 0.0, 0.3, 0.01),
                 ROTATIONS_GROUP);
         snap = grouped(new BooleanSetting("Snap", false), ROTATIONS_GROUP);
         stableYaw = grouped(new BooleanSetting("Stable Yaw", true), ROTATIONS_GROUP);
@@ -192,10 +204,15 @@ public final class ScaffoldSettings {
      */
     public boolean isVisible(Setting setting) {
         if (setting == rotationMode || setting == horizontalSpeed || setting == verticalSpeed
+                || setting == organicSpeed || setting == organicDrift || setting == organicJitter
                 || setting == snap || setting == stableYaw || setting == raycast) {
             if (!rotationsEnabled.getValue()) return false;
+            if (setting == organicSpeed || setting == organicDrift || setting == organicJitter) {
+                return ROTATION_ORGANIC.equals(rotationMode.getValue());
+            }
             if (setting == horizontalSpeed || setting == verticalSpeed) {
-                return !ROTATION_INSTANT.equals(rotationMode.getValue());
+                return !ROTATION_INSTANT.equals(rotationMode.getValue())
+                        && !ROTATION_ORGANIC.equals(rotationMode.getValue());
             }
             if (setting == snap) return mode().canSnap();
             return true;
@@ -228,6 +245,18 @@ public final class ScaffoldSettings {
 
     public String getRotationMode() {
         return rotationMode.getValue();
+    }
+
+    public double getOrganicSpeed() {
+        return organicSpeed.getValue();
+    }
+
+    public double getOrganicDrift() {
+        return organicDrift.getValue();
+    }
+
+    public double getOrganicJitter() {
+        return organicJitter.getValue();
     }
 
     public boolean isSnap() {
