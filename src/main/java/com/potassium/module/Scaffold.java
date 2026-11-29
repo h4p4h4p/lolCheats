@@ -544,12 +544,10 @@ public class Scaffold extends Module {
             rotate(player);
         }
 
-        // Raycast is the safety gate: with it on, the rotation the server already holds must
-        // land on the face before a click goes out. Off, the click is trusted to the solved
-        // placement alone, which is faster and can leave a ghost block on a strict server.
+        // The rotation the server already holds must land on the face before a click goes out,
+        // so the placement never leaves a ghost block on a strict server.
         if (placement != null) {
-            boolean aimVerified = !placementFinder.useRaycast()
-                    || serverAimReaches(player, placement);
+            boolean aimVerified = serverAimReaches(player, placement);
             // Claim the tick last, so a CPS gate that holds the click back does not take the
             // use tick away from a module that is ready to click on it.
             if (canPlaceNow() && arrived() && aimVerified

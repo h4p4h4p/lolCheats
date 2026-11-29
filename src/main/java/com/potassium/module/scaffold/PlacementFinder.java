@@ -32,20 +32,14 @@ public final class PlacementFinder {
     private static final double HIT_TOLERANCE = 1.0E-3D;
     private static final int MAX_RAYS = 24;
 
-    private final Scaffold module;
     private final RotationSolver solver;
 
     public PlacementFinder(Scaffold module) {
-        this.module = module;
         this.solver = new RotationSolver(module, this);
     }
 
     public RotationSolver solver() {
         return solver;
-    }
-
-    public boolean useRaycast() {
-        return module.getOptions().isRaycast() || module.currentMode().forceRaycast();
     }
 
     /**

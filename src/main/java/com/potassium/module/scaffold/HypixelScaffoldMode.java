@@ -148,11 +148,6 @@ public final class HypixelScaffoldMode extends ScaffoldMode {
     }
 
     @Override
-    public boolean forceRaycast() {
-        return true;
-    }
-
-    @Override
     public boolean isTowerLowOnly() {
         return true;
     }

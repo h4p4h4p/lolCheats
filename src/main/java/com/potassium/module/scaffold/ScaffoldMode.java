@@ -112,10 +112,6 @@ public abstract class ScaffoldMode {
         return false;
     }
 
-    public boolean forceRaycast() {
-        return false;
-    }
-
     public boolean isTowerLowOnly() {
         return false;
     }

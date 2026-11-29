@@ -64,7 +64,6 @@ public final class ScaffoldSettings {
     public final SliderSetting organicJitter;
     public final BooleanSetting snap;
     public final BooleanSetting stableYaw;
-    public final BooleanSetting raycast;
     public final BooleanSetting swing;
     public final BooleanSetting clientsideSwap;
     public final BooleanSetting changeSlot;
@@ -125,7 +124,6 @@ public final class ScaffoldSettings {
                 ROTATIONS_GROUP);
         snap = grouped(new BooleanSetting("Snap", false), ROTATIONS_GROUP);
         stableYaw = grouped(new BooleanSetting("Stable Yaw", true), ROTATIONS_GROUP);
-        raycast = grouped(new BooleanSetting("Raycast", true), ROTATIONS_GROUP);
 
         swing = grouped(new BooleanSetting("Swing", true), CLIENTSIDE_GROUP);
         clientsideSwap = grouped(new BooleanSetting("Clientside Swap", false), CLIENTSIDE_GROUP);
@@ -205,7 +203,7 @@ public final class ScaffoldSettings {
     public boolean isVisible(Setting setting) {
         if (setting == rotationMode || setting == horizontalSpeed || setting == verticalSpeed
                 || setting == organicSpeed || setting == organicDrift || setting == organicJitter
-                || setting == snap || setting == stableYaw || setting == raycast) {
+                || setting == snap || setting == stableYaw) {
             if (!rotationsEnabled.getValue()) return false;
             if (setting == organicSpeed || setting == organicDrift || setting == organicJitter) {
                 return ROTATION_ORGANIC.equals(rotationMode.getValue());
@@ -265,10 +263,6 @@ public final class ScaffoldSettings {
 
     public boolean isStableYaw() {
         return stableYaw.getValue();
-    }
-
-    public boolean isRaycast() {
-        return raycast.getValue();
     }
 
     /** OpenAdjust's clientside swing: the client does the swing, not the placement packet. */
