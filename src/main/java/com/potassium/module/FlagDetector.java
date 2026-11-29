@@ -214,11 +214,6 @@ public class FlagDetector extends Module {
         return damage + sharpness * 1.25F;
     }
 
-    @Override
-    public String getTag() {
-        return "S" + setbackFlags + " R" + rotationFlags + " C" + combatFlags;
-    }
-
     /** Whether the counters are shown as a HUD element; the position lives in the HUD editor. */
     public boolean isOverlayEnabled() {
         return overlaySetting.getValue();
