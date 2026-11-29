@@ -81,6 +81,10 @@ public class Criticals extends Module {
             new BooleanSetting("Only While Jump Key", "OnlyWhileJumpKey", false);
     private final BooleanSetting blockCheckSetting =
             new BooleanSetting("Block Check", "BlockCheck", true);
+    // Reuses the original Visuals key so configs written before the particle counts existed
+    // keep the visual state they had.
+    private final BooleanSetting visualsEnabledSetting =
+            new BooleanSetting("Enabled", "Visuals", false);
     private final SliderSetting visualCriticalSetting =
             new SliderSetting("Critical", "Visuals.Critical", 1.0D, 0.0D, 20.0D, 1.0D);
     private final SliderSetting visualMagicSetting =
@@ -128,8 +132,10 @@ public class Criticals extends Module {
         settings.add(onlyKillAuraSetting);
         settings.add(onlyJumpKeySetting);
         settings.add(blockCheckSetting);
+        visualsEnabledSetting.setGroup("Visuals");
         visualCriticalSetting.setGroup("Visuals");
         visualMagicSetting.setGroup("Visuals");
+        settings.add(visualsEnabledSetting);
         settings.add(visualCriticalSetting);
         settings.add(visualMagicSetting);
 
@@ -207,7 +213,9 @@ public class Criticals extends Module {
 
         // AttackEntityEvent is after the C02, so this path is for client-only effects and motion
         // that prepares the following hit. The packet modes run in the C02 handler below.
-        showCriticals(player, target);
+        if (visualsEnabledSetting.getValue() || MODE_VISUAL.equals(mode())) {
+            showCriticals(player, target);
+        }
 
         if (MODE_LOW_HOP.equals(mode()) && canUsePlayer(player)) {
             if (!player.onGround || target.hurtTime > hurtTimeSetting.getValue()
