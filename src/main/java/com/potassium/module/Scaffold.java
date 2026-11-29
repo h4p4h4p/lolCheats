@@ -49,11 +49,10 @@ import java.util.Random;
  * click only goes out once the rotation the server already holds is on the face: a placement is
  * never sent from a look the server has not received.</p>
  *
- * <p>The four modes are OpenAdjust's: Normal (vanilla jump tower), NCP and Rewound (the
- * ground-jump towers with the early-tick motion correction), and Hypixel (raycast only, no
- * snapping, low tower). The rotation is the same solver it uses: eight yaws around the current
- * aim, ordered by the walking direction, with the chosen offset kept so the body stays on one
- * shoulder between blocks.</p>
+ * <p>The mode is OpenAdjust's Normal: a vanilla jump tower on an up-facing placement. The
+ * rotation is the same solver it uses: eight yaws around the current aim, ordered by the
+ * walking direction, with the chosen offset kept so the body stays on one shoulder between
+ * blocks.</p>
  */
 public class Scaffold extends Module {
 

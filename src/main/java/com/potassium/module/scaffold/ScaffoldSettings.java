@@ -18,9 +18,6 @@ import java.util.List;
 public final class ScaffoldSettings {
 
     public static final String MODE_NORMAL = "Normal";
-    public static final String MODE_HYPIXEL = "Hypixel";
-    public static final String MODE_REWOUND = "Rewound";
-    public static final String MODE_NCP = "NCP";
 
     public static final String ROTATION_STEP = "Step";
     public static final String ROTATION_LINEAR = "Linear";
@@ -49,9 +46,6 @@ public final class ScaffoldSettings {
     private final Scaffold module;
 
     public final ScaffoldMode normal;
-    public final ScaffoldMode hypixel;
-    public final ScaffoldMode rewound;
-    public final ScaffoldMode ncp;
 
     public final ModeSetting mode;
     public final RangeSetting cps;
@@ -92,16 +86,9 @@ public final class ScaffoldSettings {
         this.module = module;
 
         normal = new NormalScaffoldMode();
-        hypixel = new HypixelScaffoldMode();
-        rewound = new RewoundScaffoldMode();
-        ncp = new NcpScaffoldMode();
         normal.attach(module, MODE_NORMAL, 62);
-        hypixel.attach(module, MODE_HYPIXEL, 14);
-        rewound.attach(module, MODE_REWOUND, 62);
-        ncp.attach(module, MODE_NCP, 62);
 
-        mode = new ModeSetting("Mode",
-                new String[]{MODE_NORMAL, MODE_HYPIXEL, MODE_REWOUND, MODE_NCP}, 0);
+        mode = new ModeSetting("Mode", new String[]{MODE_NORMAL}, 0);
         add(mode);
 
         cps = new RangeSetting("CPS", 9, 13, 1, 20, 1);
@@ -184,16 +171,7 @@ public final class ScaffoldSettings {
     }
 
     public ScaffoldMode mode() {
-        switch (mode.getIndex()) {
-            case 1:
-                return hypixel;
-            case 2:
-                return rewound;
-            case 3:
-                return ncp;
-            default:
-                return normal;
-        }
+        return normal;
     }
 
     /**
@@ -326,9 +304,6 @@ public final class ScaffoldSettings {
 
     public double getExtend() {
         if (!mode().has(ScaffoldMode.CAP_EXTEND)) return 0.0D;
-        if (mode() instanceof RewoundScaffoldMode) {
-            return isTower() && isTowerKeyDown() ? 2.0D : 1.0D;
-        }
         return extend.getValue();
     }
 

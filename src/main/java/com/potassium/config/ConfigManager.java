@@ -265,10 +265,9 @@ public class ConfigManager {
     }
 
     /**
-     * Scaffold was recoded to OpenAdjust's modes and settings. The old mode indices meant
-     * Normal/Legit, which do not line up with Normal/Hypixel/Rewound/NCP, so a saved Legit
-     * would silently turn on Hypixel. The old Sprint and Tower switches become the options
-     * that replaced them.
+     * Scaffold was recoded to OpenAdjust's settings. The old mode indices meant Normal/Legit,
+     * which do not line up with the current Normal mode, so any saved non-zero index is reset.
+     * The old Sprint and Tower switches become the options that replaced them.
      */
     private static void migrateScaffoldOptions(Map<String, String> values) {
         String mode = values.get("Scaffold.Mode");
