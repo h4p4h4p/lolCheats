@@ -14,7 +14,7 @@ import java.util.List;
 public class HUD extends Module {
 
     public static final String PANEL_MODE_PANEL = "Panel";
-    public static final String PANEL_MODE_REGULAR = "Regular";
+    public static final String PANEL_MODE_NONE = "None";
 
     private final BooleanSetting watermarkSetting = new BooleanSetting("Watermark", true);
     private final StringSetting watermarkTextSetting =
@@ -44,7 +44,7 @@ public class HUD extends Module {
     private final BooleanSetting potionsSetting = new BooleanSetting("Potions", false);
     private final BooleanSetting keystrokesSetting = new BooleanSetting("Keystrokes", false);
     private final ModeSetting panelModeSetting = new ModeSetting("Background",
-            new String[]{PANEL_MODE_PANEL, PANEL_MODE_REGULAR}, 0);
+            new String[]{PANEL_MODE_PANEL, PANEL_MODE_NONE}, 0);
     private final SliderSetting bgDimSetting = new SliderSetting("BG Dim", 60, 0, 100, 5);
     private final BooleanSetting persistLayoutSetting =
             new BooleanSetting("Persist GUI Layout", false);
@@ -155,11 +155,11 @@ public class HUD extends Module {
     }
 
     /**
-     * Panel draws the soft shadow plate behind each HUD element, the default. Regular draws a
-     * flat plate only behind the text itself, with none of that shadow's padding or fade.
+     * Panel draws the soft shadow plate behind each HUD element, the default. None draws no
+     * backing at all, leaving every element as bare text.
      */
-    public boolean usesShadowPanels() {
-        return !PANEL_MODE_REGULAR.equals(panelModeSetting.getValue());
+    public boolean showsPanelBackground() {
+        return !PANEL_MODE_NONE.equals(panelModeSetting.getValue());
     }
 
     public int getBgDimAlpha() {

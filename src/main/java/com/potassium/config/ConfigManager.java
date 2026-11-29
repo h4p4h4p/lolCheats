@@ -101,6 +101,8 @@ public class ConfigManager {
         lines.add("Hud.bps.y=" + hud.getBps().getStoredY());
         lines.add("Hud.scaffoldBlocks.x=" + hud.getScaffoldBlocks().getStoredX());
         lines.add("Hud.scaffoldBlocks.y=" + hud.getScaffoldBlocks().getStoredY());
+        lines.add("Hud.flagDetector.x=" + hud.getFlagDetector().getStoredX());
+        lines.add("Hud.flagDetector.y=" + hud.getFlagDetector().getStoredY());
         lines.add("Hud.blinkText.x=" + hud.getBlinkText().getStoredX());
         lines.add("Hud.blinkText.y=" + hud.getBlinkText().getStoredY());
         lines.add("Hud.armor.x=" + hud.getArmor().getStoredX());
@@ -147,6 +149,10 @@ public class ConfigManager {
                 hud.getScaffoldBlocks().getX()));
         hud.getScaffoldBlocks().setY(intValue(values, "Hud.scaffoldBlocks.y",
                 hud.getScaffoldBlocks().getY()));
+        hud.getFlagDetector().setX(intValue(values, "Hud.flagDetector.x",
+                hud.getFlagDetector().getX()));
+        hud.getFlagDetector().setY(intValue(values, "Hud.flagDetector.y",
+                hud.getFlagDetector().getY()));
         hud.getArmor().setX(intValue(values, "Hud.armor.x", hud.getArmor().getX()));
         hud.getArmor().setY(intValue(values, "Hud.armor.y", hud.getArmor().getY()));
         hud.getPotions().setX(intValue(values, "Hud.potions.x", hud.getPotions().getX()));

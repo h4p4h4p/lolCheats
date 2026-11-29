@@ -7,7 +7,6 @@ import com.potassium.util.PacketBus;
 import com.potassium.util.RotationManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
-import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.enchantment.Enchantment;
 import net.minecraft.enchantment.EnchantmentHelper;
 import net.minecraft.entity.EntityLivingBase;
@@ -17,7 +16,6 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.item.ItemSword;
 import net.minecraft.network.play.server.S08PacketPlayerPosLook;
 import net.minecraft.world.World;
-import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
@@ -216,29 +214,26 @@ public class FlagDetector extends Module {
         return damage + sharpness * 1.25F;
     }
 
-    @SubscribeEvent
-    public void onOverlay(RenderGameOverlayEvent.Post event) {
-        if (event.type != RenderGameOverlayEvent.ElementType.ALL) return;
-        if (!isEnabled() || !overlaySetting.getValue() || mc.fontRendererObj == null) return;
-        ScaledResolution resolution = event.resolution;
-        int x = resolution.getScaledWidth() / 2;
-        int y = 100;
-        String setbacks = "Setbacks: " + setbackFlags;
-        String rotations = "Rotation Flags: " + rotationFlags;
-        String combat = "Combat Flags: " + combatFlags;
-        mc.fontRendererObj.drawStringWithShadow(setbacks,
-                x - mc.fontRendererObj.getStringWidth(setbacks) / 2, y, 0xFF00FF00);
-        y += mc.fontRendererObj.FONT_HEIGHT + 2;
-        mc.fontRendererObj.drawStringWithShadow(rotations,
-                x - mc.fontRendererObj.getStringWidth(rotations) / 2, y, 0xFFFFD24A);
-        y += mc.fontRendererObj.FONT_HEIGHT + 2;
-        mc.fontRendererObj.drawStringWithShadow(combat,
-                x - mc.fontRendererObj.getStringWidth(combat) / 2, y, 0xFFFF5555);
-    }
-
     @Override
     public String getTag() {
         return "S" + setbackFlags + " R" + rotationFlags + " C" + combatFlags;
+    }
+
+    /** Whether the counters are shown as a HUD element; the position lives in the HUD editor. */
+    public boolean isOverlayEnabled() {
+        return overlaySetting.getValue();
+    }
+
+    public int getSetbackFlags() {
+        return setbackFlags;
+    }
+
+    public int getRotationFlags() {
+        return rotationFlags;
+    }
+
+    public int getCombatFlags() {
+        return combatFlags;
     }
 
     /** Normalises an angle to [-180, 180) so the comparison takes the short way around. */

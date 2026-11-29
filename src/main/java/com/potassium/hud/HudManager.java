@@ -37,6 +37,7 @@ public class HudManager {
     private final FpsHudElement fps = new FpsHudElement();
     private final BpsHudElement bps = new BpsHudElement(this);
     private final ScaffoldBlocksHudElement scaffoldBlocks = new ScaffoldBlocksHudElement();
+    private final FlagDetectorHudElement flagDetector = new FlagDetectorHudElement();
     private final BlinkTextHudElement blinkText = new BlinkTextHudElement();
     private final ArmorHudElement armor = new ArmorHudElement();
     private final PotionsHudElement potions = new PotionsHudElement();
@@ -63,6 +64,7 @@ public class HudManager {
         elements.add(fps);
         elements.add(bps);
         elements.add(scaffoldBlocks);
+        elements.add(flagDetector);
         elements.add(armor);
         elements.add(potions);
         elements.add(keystrokes);
@@ -92,6 +94,10 @@ public class HudManager {
 
     public ScaffoldBlocksHudElement getScaffoldBlocks() {
         return scaffoldBlocks;
+    }
+
+    public FlagDetectorHudElement getFlagDetector() {
+        return flagDetector;
     }
 
     public BlinkTextHudElement getBlinkText() {
@@ -158,8 +164,7 @@ public class HudManager {
     }
 
     /**
-     * Puts the configured plate behind the element's text: the soft shadow plate by default,
-     * or the Regular flat panel, which covers only the text itself.
+     * Puts the configured plate behind the element's text. None draws no backing at all.
      */
     private void drawShadow(HudElement element) {
         int w = element.getWidth();
@@ -167,10 +172,7 @@ public class HudManager {
         if (w <= 0 || h <= 0) return;
 
         HUD hud = hudModule();
-        if (hud != null && !hud.usesShadowPanels()) {
-            RenderUtil.drawHudPanel(element.getX(), element.getY(), w, h);
-            return;
-        }
+        if (hud != null && !hud.showsPanelBackground()) return;
         RenderUtil.drawHudShadow(element.getX(), element.getY(), w, h);
     }
 

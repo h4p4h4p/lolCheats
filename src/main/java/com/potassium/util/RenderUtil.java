@@ -190,16 +190,6 @@ public class RenderUtil {
     }
 
     /**
-     * Flat plate for the HUD module's Regular panel mode: one rectangle exactly the size of
-     * the text, with none of the soft shadow's padding or fade. Only the HUD uses it; the
-     * ClickGUI keeps its own solid panels.
-     */
-    public static void drawHudPanel(float x, float y, float w, float h) {
-        if (w <= 0f || h <= 0f) return;
-        drawRect(x, y, w, h, 0x66000000);
-    }
-
-    /**
      * Clips all following drawing to the given rectangle in scaled GUI coordinates.
      * Scissor works in framebuffer pixels, so the rectangle is scaled and flipped
      * against the scaled height. Always pair with {@link #disableScissor()}.
