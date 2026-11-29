@@ -2,6 +2,7 @@ package com.potassium.module;
 
 import com.potassium.settings.ModeSetting;
 import com.potassium.settings.SliderSetting;
+import com.potassium.util.MovementBurst;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
@@ -172,7 +173,7 @@ public class NoFall extends Module {
         @Override
         public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise)
                 throws Exception {
-            if (msg instanceof C03PacketPlayer) {
+            if (!MovementBurst.isActive() && msg instanceof C03PacketPlayer) {
                 EntityPlayerSP player = mc.thePlayer;
                 C03PacketPlayer packet = (C03PacketPlayer) msg;
                 if (player != null && !packet.isOnGround() && shouldSpoof(player)) {

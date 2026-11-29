@@ -135,7 +135,7 @@ public final class BlinkBlockQueue {
         @Override
         public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) throws Exception {
             context = ctx;
-            if ((holding || draining) && msg instanceof C03PacketPlayer) {
+            if ((holding || draining) && !MovementBurst.isActive() && msg instanceof C03PacketPlayer) {
                 pending.add((Packet) msg);
                 promise.setSuccess();
                 return;

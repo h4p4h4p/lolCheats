@@ -2,6 +2,7 @@ package com.potassium.module;
 
 import com.potassium.settings.ModeSetting;
 import com.potassium.settings.SliderSetting;
+import com.potassium.util.MovementBurst;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelHandlerContext;
@@ -395,7 +396,7 @@ public class AntiVoid extends Module {
         @Override
         public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise)
                 throws Exception {
-            if (msg instanceof C03PacketPlayer) {
+            if (!MovementBurst.isActive() && msg instanceof C03PacketPlayer) {
                 synchronized (queueLock) {
                     if (blinkActive) {
                         queuedMovement.add((Packet) msg);

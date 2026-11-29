@@ -1,6 +1,7 @@
 package com.potassium.module;
 
 import com.potassium.settings.ModeSetting;
+import com.potassium.util.MovementBurst;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
@@ -197,7 +198,7 @@ public class Criticals extends Module {
         @Override
         public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise)
                 throws Exception {
-            if (msg instanceof C03PacketPlayer) {
+            if (!MovementBurst.isActive() && msg instanceof C03PacketPlayer) {
                 EntityPlayerSP player = mc.thePlayer;
                 if (player != null && player.onGround && !player.isRiding()) {
                     // onGround is protected, so rebuild the packet with the flag flipped while

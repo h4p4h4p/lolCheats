@@ -4,6 +4,7 @@ import com.potassium.gui.Theme;
 import com.potassium.settings.ModeSetting;
 import com.potassium.settings.Setting;
 import com.potassium.settings.SliderSetting;
+import com.potassium.util.MovementBurst;
 import com.potassium.util.RenderUtil;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelDuplexHandler;
@@ -312,7 +313,7 @@ public class Blink extends Module {
         @Override
         public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) throws Exception {
             savedCtx = ctx;
-            if (!flushing && holdsOutbound() && msg instanceof C03PacketPlayer) {
+            if (!flushing && holdsOutbound() && !MovementBurst.isActive() && msg instanceof C03PacketPlayer) {
                 if (holdStartedAt == 0L) holdStartedAt = System.currentTimeMillis();
                 outbound.add((Packet) msg);
                 promise.setSuccess();

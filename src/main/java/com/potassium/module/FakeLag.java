@@ -3,6 +3,7 @@ package com.potassium.module;
 import com.potassium.gui.Theme;
 import com.potassium.settings.BooleanSetting;
 import com.potassium.settings.SliderSetting;
+import com.potassium.util.MovementBurst;
 import com.potassium.util.RenderUtil;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelDuplexHandler;
@@ -375,6 +376,16 @@ public class FakeLag extends Module {
             }
 
             C03PacketPlayer packet = (C03PacketPlayer) msg;
+            if (MovementBurst.isActive()) {
+                // A teleport burst must reach the server before its attack packet; tell the
+                // marker where the server ends up instead of holding the movement back.
+                if (packet.isMoving()) {
+                    setServerPosition(packet.getPositionX(), packet.getPositionY(),
+                            packet.getPositionZ(), false);
+                }
+                ctx.write(msg, promise);
+                return;
+            }
             long delay = delayMillis;
             if (!packet.isMoving() || delay <= 0L) {
                 // Look-only packets go straight out; a position that is not held still tells
