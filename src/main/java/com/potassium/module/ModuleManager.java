@@ -16,6 +16,7 @@ public class ModuleManager {
         modules.add(new Speed());
         modules.add(new Timer());
         modules.add(new Disabler());
+        modules.add(new AntiPacketKick());
         modules.add(new FlagDetector());
         modules.add(new HackerDetector());
         modules.add(new AutoSprint());

@@ -19,6 +19,7 @@ public final class DumbNames {
         NAMES.put("AntiAFK", "Not a Robot");
         NAMES.put("AntiBot", "NPC Bully");
         NAMES.put("AntiKnockback", "Immovable Object");
+        NAMES.put("AntiPacketKick", "Kick Shield");
         NAMES.put("AntiVoid", "Gravity Denier");
         NAMES.put("AutoArmor", "Dress-Up Game");
         NAMES.put("AutoReconnect", "Boomerang");
