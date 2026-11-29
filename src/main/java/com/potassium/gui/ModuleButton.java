@@ -1,5 +1,6 @@
 package com.potassium.gui;
 
+import com.potassium.Potassium;
 import com.potassium.module.Esp;
 import com.potassium.module.Module;
 import com.potassium.settings.Setting;
@@ -31,6 +32,8 @@ public class ModuleButton {
     private BindWidget bindWidget;
     private boolean expanded;
     private boolean builtWhileFiltering;
+    /** Short accent flash after search navigation lands on this row. */
+    private long highlightUntil;
     private EntityOtherPlayerMP previewPlayer;
 
     private float x;
@@ -71,10 +74,13 @@ public class ModuleButton {
 
     private void refreshWidgets() {
         SearchField search = panel.getGui().getSearchField();
+        // A module-name match shows the whole module, not just the settings whose own
+        // names happen to contain the query.
+        boolean wholeModule = search.matchesModule(module);
         List<Setting> visible = new ArrayList<>();
         for (Setting setting : module.getSettings()) {
             if (!module.isSettingVisible(setting)) continue;
-            if (!matchesSearch(setting, search)) continue;
+            if (!wholeModule && !matchesSearch(setting, search)) continue;
             visible.add(setting);
         }
         // A module with no settings still needs its bind row, so an empty widget list
@@ -133,9 +139,44 @@ public class ModuleButton {
         return expanded;
     }
 
-    /** Hidden entirely while a search is active and no setting of this module matches. */
+    public void setExpanded(boolean expanded) {
+        if (this.expanded == expanded) return;
+        this.expanded = expanded;
+        if (expanded) refreshWidgets();
+        panel.getGui().invalidateLayout(false);
+    }
+
+    /** Flashes the row so Enter/Tab navigation visibly lands somewhere. */
+    public void highlight() {
+        highlightUntil = System.currentTimeMillis() + 900L;
+    }
+
+    /** Rebuilds the filtered widget list now; used before the panel measures its width. */
+    public void refresh() {
+        refreshWidgets();
+    }
+
+    /** Middle-click and the small star both flip the favourite; returned to the panel list. */
+    private void toggleFavorite() {
+        module.setFavorite(!module.isFavorite());
+        Potassium.scheduleSave();
+        panel.getGui().invalidateLayout(false);
+    }
+
+    private boolean overFavoriteStar(float mx) {
+        String indicator = expanded ? "-" : "+";
+        float indicatorX = x + width - 5 - RenderUtil.getGuiTextWidth(indicator);
+        float starWidth = RenderUtil.getGuiTextWidth("*");
+        float starX = indicatorX - 6 - starWidth;
+        return mx >= starX - 3 && mx <= starX + starWidth + 3;
+    }
+
+    /** Hidden while the filter excludes this module, either by name or by its settings. */
     public boolean matchesFilter(SearchField search) {
-        if (search == null || !search.isFiltering()) return true;
+        if (search == null) return true;
+        if (search.isFavoritesOnly() && !module.isFavorite()) return false;
+        if (!search.isFiltering()) return true;
+        if (search.matchesModule(module)) return true;
         for (Setting setting : module.getSettings()) {
             if (module.isSettingVisible(setting) && matchesSearch(setting, search)) return true;
         }
@@ -155,7 +196,9 @@ public class ModuleButton {
     }
 
     public void draw(float mx, float my) {
-        refreshWidgets();
+        // Collapsed rows draw no widgets, so rebuilding their filtered list every frame was
+        // pure overhead; only an expanded row can show or measure them.
+        if (expanded) refreshWidgets();
         boolean hovered = mx >= x && mx <= x + width && my >= y && my <= y + ROW_HEIGHT;
         // Rows bleed to the panel's full width, the way the reference highlights them; the
         // scrollbar gutter is still part of the row's fill.
@@ -167,16 +210,29 @@ public class ModuleButton {
         if (hovered) {
             RenderUtil.drawRect(x, y, full, ROW_HEIGHT, Theme.HOVER);
         }
+        if (System.currentTimeMillis() < highlightUntil) {
+            RenderUtil.drawRect(x, y, full, 1, 0xFFFFFFFF);
+            RenderUtil.drawRect(x, y + ROW_HEIGHT - 1, full, 1, 0xFFFFFFFF);
+        }
 
         int textColor = module.isEnabled() ? Theme.TEXT : Theme.TEXT_GRAY;
         RenderUtil.drawGuiString(module.getName(), x + 7, RenderUtil.guiTextY(y, ROW_HEIGHT), textColor);
 
         // The expander only appears under the cursor; at rest the rows stay as clean as the
-        // reference, which shows nothing on the right.
+        // reference. A favourite keeps its star visible, left of the expander's slot.
+        String indicator = expanded ? "-" : "+";
+        float indicatorX = x + width - 5 - RenderUtil.getGuiTextWidth(indicator);
+        if (module.isFavorite() || hovered) {
+            String star = "*";
+            float starX = indicatorX - 6 - RenderUtil.getGuiTextWidth(star);
+            int starColor = module.isFavorite()
+                    ? (module.isEnabled() ? Theme.TEXT : Theme.ACCENT)
+                    : Theme.TEXT_FAINT;
+            RenderUtil.drawGuiString(star, starX, RenderUtil.guiTextY(y, ROW_HEIGHT), starColor);
+        }
         if (hovered) {
-            String indicator = expanded ? "-" : "+";
-            RenderUtil.drawGuiString(indicator, x + width - 5 - RenderUtil.getGuiTextWidth(indicator),
-                    RenderUtil.guiTextY(y, ROW_HEIGHT), module.isEnabled() ? 0xFFFFFFFF : Theme.TEXT_GRAY);
+            RenderUtil.drawGuiString(indicator, indicatorX, RenderUtil.guiTextY(y, ROW_HEIGHT),
+                    module.isEnabled() ? 0xFFFFFFFF : Theme.TEXT_GRAY);
         }
 
         if (expanded) {
@@ -350,7 +406,15 @@ public class ModuleButton {
         }
 
         if (button == 1) {
-            expanded = !expanded;
+            setExpanded(!expanded);
+            return true;
+        }
+        if (button == 2) {
+            toggleFavorite();
+            return true;
+        }
+        if (button == 0 && overFavoriteStar(mx)) {
+            toggleFavorite();
             return true;
         }
 

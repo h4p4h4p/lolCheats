@@ -62,6 +62,15 @@ public final class GuiFont {
     /** Pixels per GUI unit the caller draws at; zero follows Minecraft's GUI scale. */
     private static float overrideScale;
 
+    /**
+     * Depth of the current batched text pass. Outside one, every string saves and restores the
+     * renderer state it found; that snapshot is built from ten {@code glGet*} calls, and one
+     * per string was the HUD's largest per-frame cost (a driver query can stall the pipeline).
+     * A batch pays for one snapshot and hands the state back once, at the end of the frame.
+     */
+    private static int batchDepth;
+    private static RenderUtil.GlState batchState;
+
     private GuiFont() {
     }
 
@@ -76,6 +85,20 @@ public final class GuiFont {
 
     public static void popScale() {
         overrideScale = 0f;
+    }
+
+    /** Starts a pass of many text draws that shares one state save/restore. */
+    public static void beginBatch() {
+        if (batchDepth++ == 0) batchState = RenderUtil.saveGlState();
+    }
+
+    /** Ends the pass and gives the renderer back the state it had before the first draw. */
+    public static void endBatch() {
+        if (batchDepth <= 0) return;
+        if (--batchDepth == 0) {
+            RenderUtil.restoreGlState(batchState);
+            batchState = null;
+        }
     }
 
     private static float activeScale() {
@@ -135,8 +158,8 @@ public final class GuiFont {
         // depth off, lighting off and the atlas bound: the next 3D draw inherits that state,
         // and on the inventory screen it drew the player model with no depth test, the
         // skin's hat layer showing through the head. Taken after bake(), which may have
-        // rebuilt and bound the atlas.
-        RenderUtil.GlState glState = RenderUtil.saveGlState();
+        // rebuilt and bound the atlas. In a batch the owner already saved it once.
+        RenderUtil.GlState glState = batchDepth > 0 ? null : RenderUtil.saveGlState();
 
         float alpha = ((color >>> 24) & 0xFF) / 255f;
         if ((color >>> 24) == 0) alpha = 1f;
@@ -157,6 +180,7 @@ public final class GuiFont {
         float pen = Math.round(x * scale) / scale;
 
         GL11.glBegin(GL11.GL_QUADS);
+        int appliedRgb = Integer.MIN_VALUE;
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
 
@@ -179,9 +203,13 @@ public final class GuiFont {
             if (glyph == null) continue;
 
             float glyphX = Math.round(pen * scale) / scale;
-            GlStateManager.color(((currentRgb >> 16) & 0xFF) / 255f,
-                    ((currentRgb >> 8) & 0xFF) / 255f,
-                    (currentRgb & 0xFF) / 255f, alpha);
+            // Most runs are one colour; setting it per glyph is a needless state change.
+            if (currentRgb != appliedRgb) {
+                appliedRgb = currentRgb;
+                GlStateManager.color(((currentRgb >> 16) & 0xFF) / 255f,
+                        ((currentRgb >> 8) & 0xFF) / 255f,
+                        (currentRgb & 0xFF) / 255f, alpha);
+            }
 
             GL11.glTexCoord2f(glyph.u0, glyph.v0);
             GL11.glVertex2f(glyphX, drawY);
@@ -196,7 +224,7 @@ public final class GuiFont {
         }
         GL11.glEnd();
 
-        RenderUtil.restoreGlState(glState);
+        if (glState != null) RenderUtil.restoreGlState(glState);
     }
 
     public static float width(String text, boolean bold) {

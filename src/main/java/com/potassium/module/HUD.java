@@ -1,8 +1,11 @@
 package com.potassium.module;
 
 import com.potassium.Potassium;
+import com.potassium.gui.Theme;
+import com.potassium.hud.TextHudElement;
 import com.potassium.settings.BooleanSetting;
 import com.potassium.settings.ButtonSetting;
+import com.potassium.settings.ColorSetting;
 import com.potassium.settings.ModeSetting;
 import com.potassium.settings.SelectSetting;
 import com.potassium.settings.Setting;
@@ -46,8 +49,12 @@ public class HUD extends Module {
     private final ModeSetting panelModeSetting = new ModeSetting("Background",
             new String[]{PANEL_MODE_PANEL, PANEL_MODE_NONE}, 0);
     private final SliderSetting bgDimSetting = new SliderSetting("BG Dim", 60, 0, 100, 5);
+    /** The one accent every menu row, HUD line and ESP uses; edited with the ClickGUI's colour row. */
+    private final ColorSetting accentSetting = new ColorSetting("Accent", 0xFFF0A612);
     private final BooleanSetting persistLayoutSetting =
             new BooleanSetting("Persist GUI Layout", false);
+    private final ButtonSetting addTextSetting =
+            new ButtonSetting("Add Text Element", HUD::addTextElement);
     private final ButtonSetting disableAllSetting =
             new ButtonSetting("Disable All Modules", HUD::disableAllModules);
 
@@ -67,13 +74,44 @@ public class HUD extends Module {
         settings.add(keystrokesSetting);
         settings.add(panelModeSetting);
         settings.add(bgDimSetting);
+        settings.add(accentSetting);
         settings.add(persistLayoutSetting);
+        settings.add(addTextSetting);
         settings.add(disableAllSetting);
     }
 
     /** True while the ClickGUI should restore its saved column layout instead of re-flowing. */
     public boolean shouldPersistGuiLayout() {
         return persistLayoutSetting.getValue();
+    }
+
+    /** Publishes the colour widget's value as the client accent. */
+    public void applyAccent() {
+        Theme.ACCENT = getAccentColor();
+    }
+
+    public int getAccentColor() {
+        return 0xFF000000 | (accentSetting.getValue() & 0xFFFFFF);
+    }
+
+    /** Writes an accent back into the setting, used by the %color command and config loading. */
+    public void setAccentValue(int argb) {
+        accentSetting.setValue(0xFF000000 | (argb & 0xFFFFFF));
+    }
+
+    /** The live HUD module, or null when it has not been registered yet. */
+    public static HUD get() {
+        if (Potassium.INSTANCE == null || Potassium.INSTANCE.moduleManager == null) return null;
+        Module module = Potassium.INSTANCE.moduleManager.getModule("HUD");
+        return module instanceof HUD ? (HUD) module : null;
+    }
+
+    /** Adds a free text line at a free spot so the padding rows have something to edit. */
+    private static void addTextElement() {
+        if (Potassium.INSTANCE == null || Potassium.INSTANCE.hudManager == null) return;
+        TextHudElement element = Potassium.INSTANCE.hudManager.addText("Text", 2, 140);
+        element.setPadding(2);
+        Potassium.scheduleSave();
     }
 
     /** The panic row: every module off, including this one. */

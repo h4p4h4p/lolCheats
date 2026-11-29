@@ -5,6 +5,7 @@ import com.potassium.config.ConfigManager;
 import com.potassium.gui.ClickGUI;
 import com.potassium.hud.HudEditOverlay;
 import com.potassium.hud.HudManager;
+import com.potassium.module.HUD;
 import com.potassium.module.Module;
 import com.potassium.module.ModuleManager;
 import com.potassium.util.Friends;
@@ -93,6 +94,14 @@ public class Potassium {
             }
         }
         updateModuleKeys();
+        applyAccent();
+    }
+
+    /** The HUD colour widget is the accent source; rainbow mode keeps overriding it. */
+    private void applyAccent() {
+        if (CommandManager.rainbow) return;
+        Module hudModule = moduleManager.getModule("HUD");
+        if (hudModule instanceof HUD) ((HUD) hudModule).applyAccent();
     }
 
     private void updateModuleKeys() {

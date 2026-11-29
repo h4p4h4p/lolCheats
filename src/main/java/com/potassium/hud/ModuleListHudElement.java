@@ -101,7 +101,7 @@ public class ModuleListHudElement extends HudElement {
         if (cachedWidth < 0) {
             int widest = 0;
             for (Row row : rows()) {
-                widest = Math.max(widest, RenderUtil.getGuiTextWidthInt(row.text()));
+                widest = Math.max(widest, row.width);
             }
             cachedWidth = widest;
         }
@@ -135,12 +135,10 @@ public class ModuleListHudElement extends HudElement {
         List<Row> rows = rows();
         int widest = getWidth();
         for (Row row : rows) {
-            int rowWidth = RenderUtil.getGuiTextWidthInt(row.text());
-            int rowX = x + widest - rowWidth;
+            int rowX = x + widest - row.width;
             RenderUtil.drawGuiStringShadow(row.name, rowX, y, Theme.ACCENT);
-            if (!row.suffix.isEmpty()) {
-                RenderUtil.drawGuiStringShadow(row.suffix,
-                        rowX + RenderUtil.getGuiTextWidthInt(row.name), y, Theme.TEXT_GRAY);
+            if (row.suffixWidth > 0) {
+                RenderUtil.drawGuiStringShadow(row.suffix, rowX + row.nameWidth, y, Theme.TEXT_GRAY);
             }
             y += RenderUtil.getGuiTextHeightInt() + LINE_GAP;
         }
@@ -164,8 +162,7 @@ public class ModuleListHudElement extends HudElement {
             rows.add(new Row(name, tag == null || tag.isEmpty() ? "" : " " + tag));
         }
         // Adjust's list is widest-first, and equal widths keep registration order (stable sort).
-        rows.sort((a, b) -> Float.compare(RenderUtil.getGuiTextWidth(b.text()),
-                RenderUtil.getGuiTextWidth(a.text())));
+        rows.sort((a, b) -> Integer.compare(b.width, a.width));
         List<Row> built = Collections.unmodifiableList(rows);
         cachedRows = built;
         return built;
@@ -180,14 +177,17 @@ public class ModuleListHudElement extends HudElement {
     private static final class Row {
         private final String name;
         private final String suffix;
+        // Measured when the tick cache is built, so a frame never scans a row's text again.
+        private final int nameWidth;
+        private final int suffixWidth;
+        private final int width;
 
         private Row(String name, String suffix) {
             this.name = name;
             this.suffix = suffix;
-        }
-
-        private String text() {
-            return name + suffix;
+            this.nameWidth = RenderUtil.getGuiTextWidthInt(name);
+            this.suffixWidth = RenderUtil.getGuiTextWidthInt(suffix);
+            this.width = nameWidth + suffixWidth;
         }
     }
 }

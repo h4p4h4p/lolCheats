@@ -1,8 +1,10 @@
 package com.potassium.hud;
 
 import com.potassium.Potassium;
+import com.potassium.command.CommandManager;
 import com.potassium.module.HUD;
 import com.potassium.module.Module;
+import com.potassium.util.GuiFont;
 import com.potassium.util.RenderUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
@@ -44,6 +46,8 @@ public class HudManager {
     private final KeystrokesHudElement keystrokes = new KeystrokesHudElement();
     private final List<TextHudElement> texts = new ArrayList<>();
     private final List<HudElement> elements = new ArrayList<>();
+    /** One visibility read per element per frame; the draw pass used to repeat it. */
+    private boolean[] visibleCache = new boolean[0];
 
     private final double[] sampleDistances = new double[BPS_MAX_SAMPLES];
     private final long[] sampleDurations = new long[BPS_MAX_SAMPLES];
@@ -147,13 +151,28 @@ public class HudManager {
     }
 
     public void render() {
-        // Shadows first, then all text, so one element's shadow can never cover another
-        // element's text when the user places two HUD rows close together.
-        for (HudElement element : elements) {
-            if (element.isVisible()) drawShadow(element);
+        HUD hud = hudModule();
+        if (hud != null && !CommandManager.rainbow) hud.applyAccent();
+
+        // One state snapshot for the whole HUD instead of one per text string; the per-string
+        // glGet snapshot was the largest frame cost with OptiFine installed.
+        if (visibleCache.length != elements.size()) visibleCache = new boolean[elements.size()];
+        for (int i = 0; i < visibleCache.length; i++) {
+            visibleCache[i] = elements.get(i).isVisible();
         }
-        for (HudElement element : elements) {
-            if (element.isVisible()) element.render(element.getX(), element.getY());
+
+        GuiFont.beginBatch();
+        try {
+            // Shadows first, then all text, so one element's shadow can never cover another
+            // element's text when the user places two HUD rows close together.
+            for (int i = 0; i < visibleCache.length; i++) {
+                if (visibleCache[i]) drawShadow(elements.get(i));
+            }
+            for (int i = 0; i < visibleCache.length; i++) {
+                if (visibleCache[i]) elements.get(i).render(elements.get(i).getX(), elements.get(i).getY());
+            }
+        } finally {
+            GuiFont.endBatch();
         }
     }
 
@@ -206,8 +225,10 @@ public class HudManager {
     public void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
 
-        // The module list measures its rows once per tick; see ModuleListHudElement.
+        // The module list measures its rows once per tick; see ModuleListHudElement. The
+        // potion rows also change on a tick-sized scale, not once per frame.
         moduleList.invalidateCache();
+        potions.invalidateCache();
 
         EntityPlayerSP player = mc.thePlayer;
         if (player == null || mc.theWorld == null) {

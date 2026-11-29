@@ -6,6 +6,7 @@ import com.potassium.util.RenderUtil;
 import org.lwjgl.input.Mouse;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class Panel {
@@ -23,6 +24,13 @@ public class Panel {
     private final Category category;
     private final ClickGUI gui;
     private final List<ModuleButton> buttons = new ArrayList<>();
+
+    /**
+     * Rows that pass the current filter. The visible set only changes when the search version
+     * moves, so the per-frame walks became one build per keystroke.
+     */
+    private List<ModuleButton> cachedVisible;
+    private long cachedLayoutVersion = -1L;
 
     private float x;
     private float y;
@@ -69,11 +77,38 @@ public class Panel {
     }
 
     private List<ModuleButton> visibleButtons() {
+        long version = gui.layoutVersion();
+        if (cachedVisible != null && cachedLayoutVersion == version) return cachedVisible;
+
         List<ModuleButton> out = new ArrayList<>();
         for (ModuleButton button : buttons) {
             if (button.matchesFilter(gui.getSearchField())) out.add(button);
         }
-        return out;
+        cachedVisible = Collections.unmodifiableList(out);
+        cachedLayoutVersion = version;
+        return cachedVisible;
+    }
+
+    public List<ModuleButton> getVisibleButtons() {
+        return visibleButtons();
+    }
+
+    public int getVisibleCount() {
+        return visibleButtons().size();
+    }
+
+    /** The module row under the cursor, for the ClickGUI's tooltip. */
+    public ModuleButton getModuleButtonAt(float mx, float my) {
+        if (collapsed || mx < x || mx > x + bodyWidth()) return null;
+        float bodyTop = y + HEADER_HEIGHT;
+        if (my < bodyTop || my > bodyTop + viewHeight()) return null;
+        float by = bodyTop - scroll;
+        for (ModuleButton button : visibleButtons()) {
+            float bh = button.getHeight();
+            if (my >= by && my <= by + 13f) return button;
+            by += bh;
+        }
+        return null;
     }
 
     private float contentHeight() {
@@ -107,6 +142,8 @@ public class Panel {
     public float getBaseWidth() {
         float w = DEFAULT_WIDTH;
         for (ModuleButton button : visibleButtons()) {
+            // The widget list has to reflect the current search before it is measured.
+            button.refresh();
             // Measured at the size each part is drawn: the module name full size, the
             // column under it at the settings size.
             float bw = RenderUtil.getGuiTextWidth(button.getModule().getName());
@@ -235,6 +272,36 @@ public class Panel {
         scroll = 0f;
     }
 
+    /** Used by the header's right-click, which folds every other panel away. */
+    public void setCollapsed(boolean collapsed) {
+        this.collapsed = collapsed;
+        if (collapsed) {
+            scroll = 0f;
+            stopHeaderDrag();
+        }
+    }
+
+    /** Scrolls just far enough that the given row is visible, used by search navigation. */
+    public void scrollTo(ModuleButton target) {
+        if (collapsed) return;
+        float top = 0f;
+        boolean found = false;
+        for (ModuleButton button : visibleButtons()) {
+            if (button == target) {
+                found = true;
+                break;
+            }
+            top += button.getHeight();
+        }
+        if (!found) return;
+        float view = viewHeight();
+        if (top < scroll) scroll = top;
+        else if (top + target.getHeight() > scroll + view) {
+            scroll = top + target.getHeight() - view;
+        }
+        scroll = clampScroll(scroll);
+    }
+
     public boolean isCollapsed() {
         return collapsed;
     }
@@ -299,15 +366,22 @@ public class Panel {
         // last, on top of the category header.
         boolean clipped = view > 0f;
         if (clipped) RenderUtil.enableScissor(x, bodyTop, width, view, ClickGUI.pixelsPerUnit());
-        for (ModuleButton button : visibleButtons()) {
-            float bh = button.getHeight();
-            if (by + bh > bodyTop && by < bodyTop + view) {
-                button.setPosition(x, by, inner);
-                button.draw(mx, my);
+        SearchField search = gui.getSearchField();
+        RenderUtil.setSearchHighlight(search.isFiltering() ? search.query() : null);
+        try {
+            for (ModuleButton button : visibleButtons()) {
+                float bh = button.getHeight();
+                if (by + bh > bodyTop && by < bodyTop + view) {
+                    button.setPosition(x, by, inner);
+                    button.draw(mx, my);
+                }
+                by += bh;
             }
-            by += bh;
+        } finally {
+            // The query must not leak into headers, the search field or the tooltip.
+            RenderUtil.setSearchHighlight(null);
+            if (clipped) RenderUtil.disableScissor();
         }
-        if (clipped) RenderUtil.disableScissor();
 
         if (hasScrollbar()) drawScrollbar(view);
     }

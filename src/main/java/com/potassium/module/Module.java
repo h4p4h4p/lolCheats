@@ -15,6 +15,7 @@ public abstract class Module {
     private int key = -1;
     private boolean holdBind;
     private boolean bindDown;
+    private boolean favorite;
 
     public Module(String name, Category category) {
         this.name = name;
@@ -48,6 +49,15 @@ public abstract class Module {
 
     public void setHoldBind(boolean holdBind) {
         this.holdBind = holdBind;
+    }
+
+    /** Starred in the ClickGUI; the Favourites filter keeps only these modules. */
+    public boolean isFavorite() {
+        return favorite;
+    }
+
+    public void setFavorite(boolean favorite) {
+        this.favorite = favorite;
     }
 
     /** Runtime state of the bound key for hold binds; never persisted. */

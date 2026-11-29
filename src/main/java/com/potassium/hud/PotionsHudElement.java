@@ -12,6 +12,7 @@ import net.minecraft.potion.PotionEffect;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -19,6 +20,15 @@ import java.util.Locale;
 public class PotionsHudElement extends HudElement {
 
     private final Minecraft mc = Minecraft.getMinecraft();
+
+    /**
+     * One copy of the effect list per tick. Four reads per frame (visibility, width, height,
+     * draw) used to copy the whole collection four times.
+     */
+    private List<PotionEffect> cached;
+    private List<String> lines;
+    private List<Integer> colors;
+    private int cachedWidth;
 
     public PotionsHudElement() {
         x = 2;
@@ -37,16 +47,14 @@ public class PotionsHudElement extends HudElement {
 
     @Override
     public int getWidth() {
-        int width = 0;
-        for (PotionEffect effect : effects()) {
-            width = Math.max(width, RenderUtil.getGuiTextWidthInt(text(effect)));
-        }
-        return width;
+        build();
+        return cachedWidth;
     }
 
     @Override
     public int getHeight() {
-        int count = effects().size();
+        build();
+        int count = lines.size();
         return count == 0 ? 0 : count * lineHeight();
     }
 
@@ -64,18 +72,48 @@ public class PotionsHudElement extends HudElement {
 
     @Override
     public void render(int x, int y) {
+        build();
         int lineHeight = lineHeight();
-        int row = 0;
-        for (PotionEffect effect : effects()) {
-            RenderUtil.drawGuiStringShadow(text(effect), x, y + row * lineHeight, color(effect));
-            row++;
+        for (int row = 0; row < lines.size(); row++) {
+            RenderUtil.drawGuiStringShadow(lines.get(row), x, y + row * lineHeight, colors.get(row));
         }
     }
 
+    /** Rebuilt by the HUD manager once per tick. */
+    public void invalidateCache() {
+        cached = null;
+        lines = null;
+        colors = null;
+        cachedWidth = 0;
+    }
+
     private List<PotionEffect> effects() {
-        if (mc.thePlayer == null) return new ArrayList<>();
-        Collection<PotionEffect> active = mc.thePlayer.getActivePotionEffects();
-        return active == null ? new ArrayList<>() : new ArrayList<>(active);
+        build();
+        return cached;
+    }
+
+    /**
+     * Formats the effect rows once per tick. A frame used to format every effect three or
+     * four times (visibility, width, height and the draw).
+     */
+    private void build() {
+        if (cached != null) return;
+        if (mc.thePlayer == null) {
+            cached = Collections.emptyList();
+        } else {
+            Collection<PotionEffect> active = mc.thePlayer.getActivePotionEffects();
+            cached = active == null || active.isEmpty()
+                    ? Collections.emptyList() : new ArrayList<>(active);
+        }
+
+        lines = new ArrayList<>(cached.size());
+        colors = new ArrayList<>(cached.size());
+        for (PotionEffect effect : cached) {
+            String line = text(effect);
+            lines.add(line);
+            colors.add(color(effect));
+            cachedWidth = Math.max(cachedWidth, RenderUtil.getGuiTextWidthInt(line));
+        }
     }
 
     private String text(PotionEffect effect) {

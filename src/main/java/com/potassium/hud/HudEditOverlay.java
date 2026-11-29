@@ -2,6 +2,7 @@ package com.potassium.hud;
 
 import com.potassium.Potassium;
 import com.potassium.gui.Theme;
+import com.potassium.util.GuiFont;
 import com.potassium.util.RenderUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiChat;
@@ -57,25 +58,32 @@ public class HudEditOverlay {
     public void render(int mouseX, int mouseY) {
         updateDrag(mouseX, mouseY);
 
-        List<HudElement> elements = hud.getElements();
-        for (HudElement element : elements) {
-            if (!element.isEnabled()) continue;
-            hud.renderEditable(element);
-            if (element.getWidth() == 0 || element.getHeight() == 0) {
-                RenderUtil.drawGuiString(element.getDisplayName(), element.getX(), element.getY(),
-                        Theme.TEXT_FAINT);
+        GuiFont.beginBatch();
+        try {
+            List<HudElement> elements = hud.getElements();
+            for (HudElement element : elements) {
+                if (!element.isEnabled()) continue;
+                hud.renderEditable(element);
+                boolean emptyText = element instanceof TextHudElement
+                        && ((TextHudElement) element).getText().isEmpty();
+                if (emptyText || element.getWidth() == 0 || element.getHeight() == 0) {
+                    RenderUtil.drawGuiString(element.getDisplayName(), element.getX(), element.getY(),
+                            Theme.TEXT_FAINT);
+                }
             }
-        }
 
-        HudElement hovered = hudElementAt(mouseX, mouseY);
-        if (hovered != null && hovered != selected && dragging == null) {
-            drawOutline(hovered, 0x80FFFFFF);
-        }
-        if (selected != null && selected.isEnabled()) {
-            drawOutline(selected, Theme.ACCENT);
-            if (selected instanceof TextHudElement) {
-                drawCaret((TextHudElement) selected);
+            HudElement hovered = hudElementAt(mouseX, mouseY);
+            if (hovered != null && hovered != selected && dragging == null) {
+                drawOutline(hovered, 0x80FFFFFF);
             }
+            if (selected != null && selected.isEnabled()) {
+                drawOutline(selected, Theme.ACCENT);
+                if (selected instanceof TextHudElement) {
+                    drawCaret((TextHudElement) selected);
+                }
+            }
+        } finally {
+            GuiFont.endBatch();
         }
     }
 
@@ -107,10 +115,44 @@ public class HudEditOverlay {
         save();
     }
 
-    /** Handles one keyboard event while a text row is selected. */
+    /** Handles one keyboard event while a HUD row is selected. */
     public boolean keyTyped(char typedChar, int keyCode) {
+        if (selected == null) return false;
+
+        boolean shift = Keyboard.isKeyDown(Keyboard.KEY_LSHIFT)
+                || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
+        boolean ctrl = Keyboard.isKeyDown(Keyboard.KEY_LCONTROL)
+                || Keyboard.isKeyDown(Keyboard.KEY_RCONTROL);
+
+        // Arrow keys nudge the selected element one pixel (ten with Shift). Text rows keep
+        // plain arrows for the caret; Ctrl+arrow nudges those instead.
+        boolean arrow = keyCode == Keyboard.KEY_LEFT || keyCode == Keyboard.KEY_RIGHT
+                || keyCode == Keyboard.KEY_UP || keyCode == Keyboard.KEY_DOWN;
+        if (arrow && (!(selected instanceof TextHudElement) || ctrl || shift)) {
+            int step = shift ? 10 : 1;
+            int dx = keyCode == Keyboard.KEY_LEFT ? -step
+                    : (keyCode == Keyboard.KEY_RIGHT ? step : 0);
+            int dy = keyCode == Keyboard.KEY_UP ? -step
+                    : (keyCode == Keyboard.KEY_DOWN ? step : 0);
+            ScaledResolution sr = new ScaledResolution(mc);
+            int maxX = Math.max(0, sr.getScaledWidth() - selected.getHitWidth());
+            int maxY = Math.max(0, sr.getScaledHeight() - selected.getHitHeight());
+            selected.setX(Math.max(0, Math.min(maxX, selected.getX() + dx)));
+            selected.setY(Math.max(0, Math.min(maxY, selected.getY() + dy)));
+            return true;
+        }
+
         if (!(selected instanceof TextHudElement)) return false;
         TextHudElement element = (TextHudElement) selected;
+
+        // A text row's padding is the space its background plate and hitbox keep around the
+        // line; [ and ] trim or grow it while the row is selected.
+        if (keyCode == Keyboard.KEY_LBRACKET || keyCode == Keyboard.KEY_RBRACKET) {
+            element.setPadding(element.getPadding()
+                    + (keyCode == Keyboard.KEY_RBRACKET ? 1 : -1));
+            return true;
+        }
+
         String text = element.getText();
         caret = Math.max(0, Math.min(caret, text.length()));
 
@@ -188,16 +230,16 @@ public class HudEditOverlay {
 
     @SubscribeEvent
     public void onKeyboardInput(GuiScreenEvent.KeyboardInputEvent.Pre event) {
-        if (!isChatOpen()) return;
-        if (!(selected instanceof TextHudElement)) return;
+        if (!isChatOpen() || selected == null) return;
 
         int key = Keyboard.getEventKey();
         char character = Keyboard.getEventCharacter();
         if (!Keyboard.getEventKeyState() && key != 0) return;
         if (key == 0 && character < ' ') return;
 
-        keyTyped(character, key);
-        event.setCanceled(true);
+        // Only swallow a key the editor actually used; otherwise chat keeps working while a
+        // non-text element happens to be selected.
+        if (keyTyped(character, key)) event.setCanceled(true);
     }
 
     @SubscribeEvent
@@ -262,7 +304,7 @@ public class HudEditOverlay {
         String text = element.getText();
         int index = Math.max(0, Math.min(caret, text.length()));
         String before = hud.resolve(text.substring(0, index));
-        float x = element.getX() + RenderUtil.getGuiTextWidth(before);
+        float x = element.getX() + element.getPadding() + RenderUtil.getGuiTextWidth(before);
         RenderUtil.drawRect(x, element.getY(), 1f, RenderUtil.getGuiTextHeight(), Theme.TEXT);
     }
 

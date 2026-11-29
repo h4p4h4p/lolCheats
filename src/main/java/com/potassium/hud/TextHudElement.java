@@ -12,6 +12,8 @@ public class TextHudElement extends HudElement {
     private final HudManager manager;
     private final String id;
     private String text;
+    /** Space kept around the line, so a row can be padded away from the screen edge. */
+    private int padding;
 
     public TextHudElement(HudManager manager, String id, String text, int x, int y) {
         this.manager = manager;
@@ -39,18 +41,26 @@ public class TextHudElement extends HudElement {
         this.text = text == null ? "" : text;
     }
 
+    public int getPadding() {
+        return padding;
+    }
+
+    public void setPadding(int padding) {
+        this.padding = Math.max(0, Math.min(8, padding));
+    }
+
     public String resolve() {
         return manager.resolve(text);
     }
 
     @Override
     public int getWidth() {
-        return RenderUtil.getGuiTextWidthInt(resolve());
+        return RenderUtil.getGuiTextWidthInt(resolve()) + padding * 2;
     }
 
     @Override
     public int getHeight() {
-        return RenderUtil.getGuiTextHeightInt();
+        return RenderUtil.getGuiTextHeightInt() + padding * 2;
     }
 
     @Override
@@ -61,6 +71,8 @@ public class TextHudElement extends HudElement {
     @Override
     public void render(int x, int y) {
         String resolved = resolve();
-        if (!resolved.isEmpty()) RenderUtil.drawGuiStringShadow(resolved, x, y, Theme.TEXT);
+        if (!resolved.isEmpty()) {
+            RenderUtil.drawGuiStringShadow(resolved, x + padding, y + padding, Theme.TEXT);
+        }
     }
 }

@@ -31,7 +31,14 @@ public class ClickGUI extends GuiScreen {
 
     private final Minecraft mc = Minecraft.getMinecraft();
     private final List<Panel> panels = new ArrayList<>();
+    /** Back-to-front paint order; clicking a panel brings it to the top. */
+    private final List<Panel> drawOrder = new ArrayList<>();
     private final SearchField searchField = new SearchField();
+
+    private long layoutVersion;
+    private boolean layoutDirty = true;
+    private int lastSearchVersion = -1;
+    private ModuleButton focusedResult;
 
     private float maxPanelHeight = 200f;
     /** Shared column width, frozen after the screen opens so expanding a module cannot
@@ -42,10 +49,39 @@ public class ClickGUI extends GuiScreen {
         for (Category category : Category.values()) {
             panels.add(new Panel(category, this));
         }
+        drawOrder.addAll(panels);
     }
 
     public List<Panel> getPanels() {
         return panels;
+    }
+
+    /** Bumped whenever the visible row set or the column widths can change. */
+    public long layoutVersion() {
+        return layoutVersion;
+    }
+
+    public void invalidateLayout(boolean resetWidth) {
+        layoutVersion++;
+        layoutDirty = true;
+        if (resetWidth) uniformWidth = -1f;
+    }
+
+    public void invalidateLayout() {
+        invalidateLayout(false);
+    }
+
+    private void bringToFront(Panel panel) {
+        if (drawOrder.isEmpty() || drawOrder.get(drawOrder.size() - 1) == panel) return;
+        drawOrder.remove(panel);
+        drawOrder.add(panel);
+    }
+
+    /** Header right-click: fold every other panel away, leaving this one open. */
+    private void collapseOthers(Panel keep) {
+        for (Panel panel : panels) {
+            if (panel != keep && !panel.isCollapsed()) panel.setCollapsed(true);
+        }
     }
 
     /** The HUD's Persist GUI Layout toggle; off means every open re-flows the columns. */
@@ -94,6 +130,9 @@ public class ClickGUI extends GuiScreen {
             }
             uniformWidth = -1f;
             reflow();
+            layoutVersion++;
+            layoutDirty = false;
+            lastSearchVersion = searchField.version();
         } finally {
             GuiFont.popScale();
         }
@@ -101,7 +140,7 @@ public class ClickGUI extends GuiScreen {
 
     private void layout() {
         maxPanelHeight = Math.max(60f, viewHeight() - PANEL_MARGIN);
-        searchField.layout(Math.round(viewHeight()));
+        searchField.layout(Math.round(viewWidth()), Math.round(viewHeight()));
     }
 
     @Override
@@ -120,28 +159,143 @@ public class ClickGUI extends GuiScreen {
         GlStateManager.scale(PIXELS_PER_UNIT / scaleFactor, PIXELS_PER_UNIT / scaleFactor, 1.0F);
         GuiFont.pushScale(PIXELS_PER_UNIT);
         try {
+            if (lastSearchVersion != searchField.version()) {
+                lastSearchVersion = searchField.version();
+                invalidateLayout(true);
+            }
+            // Reflow was running sixty times a second; it only has to run when the filter,
+            // the window size or a panel moved.
+            if (layoutDirty) {
+                layout();
+                reflow();
+                layoutDirty = false;
+            }
+
             RenderUtil.drawRect(0, 0, viewWidth(), viewHeight, getDimColor());
 
-            layout();
-            reflow();
-            for (Panel panel : panels) {
-                panel.draw(mx, my);
-            }
-            // After every panel, so open dropdowns are not painted over by the settings below
-            // them. They belong to the settings column, so they draw at its smaller size too.
-            float previousTextScale = RenderUtil.getGuiTextScale();
-            RenderUtil.setGuiTextScale(RenderUtil.SETTINGS_TEXT_SCALE);
+            // One renderer-state snapshot for every glyph in the frame, not one per string.
+            GuiFont.beginBatch();
             try {
-                ModeWidget.drawOpenPopup(mx, my, viewHeight - 4f);
-                searchField.draw(mx, my);
-                SelectWidget.drawOpenPopup(mx, my, viewHeight - 4f);
+                for (Panel panel : drawOrder) {
+                    panel.draw(mx, my);
+                }
+                // After every panel, so open dropdowns are not painted over by the settings
+                // below them. They belong to the settings column, so they draw at its smaller
+                // size too.
+                float previousTextScale = RenderUtil.getGuiTextScale();
+                RenderUtil.setGuiTextScale(RenderUtil.SETTINGS_TEXT_SCALE);
+                try {
+                    ModeWidget.drawOpenPopup(mx, my, viewHeight - 4f);
+                    searchField.draw(mx, my);
+                    SelectWidget.drawOpenPopup(mx, my, viewHeight - 4f);
+                } finally {
+                    RenderUtil.setGuiTextScale(previousTextScale);
+                }
+                drawSearchCount();
+                drawModuleTooltip(mx, my);
             } finally {
-                RenderUtil.setGuiTextScale(previousTextScale);
+                GuiFont.endBatch();
             }
         } finally {
             GuiFont.popScale();
             GlStateManager.popMatrix();
         }
+    }
+
+    /** Live result count beside the field, so a filter never looks like an empty client. */
+    private void drawSearchCount() {
+        if (!searchField.isFiltering() && !searchField.isFavoritesOnly()) return;
+        int count = 0;
+        for (Panel panel : panels) count += panel.getVisibleCount();
+        String text = count == 0 ? "no matches"
+                : count + (count == 1 ? " module" : " modules");
+        float tx = Math.min(searchField.getCountX(),
+                viewWidth() - RenderUtil.getGuiTextWidth(text) - 3f);
+        RenderUtil.drawGuiString(text, tx,
+                RenderUtil.guiTextY(searchField.getY(), searchField.getHeight()),
+                count == 0 ? Theme.TEXT_FAINT : Theme.TEXT_GRAY);
+    }
+
+    /** Name, one-line description and controls for the module row under the cursor. */
+    private void drawModuleTooltip(int mx, int my) {
+        if (searchField.contains(mx, my)) return;
+        ModuleButton hovered = null;
+        for (int i = drawOrder.size() - 1; i >= 0; i--) {
+            hovered = drawOrder.get(i).getModuleButtonAt(mx, my);
+            if (hovered != null) break;
+        }
+        if (hovered == null) return;
+
+        Module module = hovered.getModule();
+        List<String> lines = new ArrayList<>();
+        List<Integer> colors = new ArrayList<>();
+        float width = RenderUtil.getGuiTextWidth(module.getName()) + 4f;
+
+        lines.add(module.getName());
+        colors.add(Theme.ACCENT);
+
+        String description = ModuleDescriptions.describe(module.getName());
+        if (description != null && !description.isEmpty()) {
+            for (String line : wrap(description, 190f)) {
+                lines.add(line);
+                colors.add(Theme.TEXT_DIM);
+                width = Math.max(width, RenderUtil.getGuiTextWidth(line));
+            }
+        }
+
+        String key = "Unbound";
+        if (module.getKey() > 0) {
+            String name = Keyboard.getKeyName(module.getKey());
+            key = name == null || name.isEmpty() ? "Key " + module.getKey() : name;
+            if (module.isHoldBind()) key += " (Hold)";
+        }
+        lines.add("Key: " + key);
+        colors.add(Theme.TEXT_GRAY);
+        width = Math.max(width, RenderUtil.getGuiTextWidth("Key: " + key));
+
+        String hint = "LMB toggle  ·  RMB settings  ·  MMB favourite";
+        lines.add(hint);
+        colors.add(Theme.TEXT_FAINT);
+        width = Math.max(width, RenderUtil.getGuiTextWidth(hint));
+
+        float lineHeight = RenderUtil.getGuiTextHeight() + 2f;
+        float w = width + 12f;
+        float h = lines.size() * lineHeight + 8f;
+        float tx = Math.min(mx + 10f, viewWidth() - w - 2f);
+        float ty = Math.min(my + 12f, viewHeight() - h - 2f);
+        if (tx < 2f) tx = 2f;
+        if (ty < 2f) ty = 2f;
+
+        RenderUtil.drawRect(tx, ty, w, h, 0xF014161C);
+        RenderUtil.drawRect(tx, ty, w, 1, Theme.PANEL_BORDER);
+        RenderUtil.drawRect(tx, ty + h - 1, w, 1, Theme.PANEL_BORDER);
+        RenderUtil.drawRect(tx, ty, 1, h, Theme.PANEL_BORDER);
+        RenderUtil.drawRect(tx + w - 1, ty, 1, h, Theme.PANEL_BORDER);
+
+        float ly = ty + 4f;
+        for (int i = 0; i < lines.size(); i++) {
+            RenderUtil.drawGuiString(lines.get(i), tx + 6f, ly, colors.get(i));
+            ly += lineHeight;
+        }
+    }
+
+    /** Greedy word wrap for the tooltip description. */
+    private List<String> wrap(String text, float maxWidth) {
+        List<String> lines = new ArrayList<>();
+        StringBuilder line = new StringBuilder();
+        for (String word : text.split(" ")) {
+            String candidate = line.length() == 0 ? word : line + " " + word;
+            if (line.length() > 0 && RenderUtil.getGuiTextWidth(candidate) > maxWidth) {
+                lines.add(line.toString());
+                line.setLength(0);
+                line.append(word);
+            } else {
+                line.setLength(0);
+                line.append(candidate);
+            }
+        }
+        if (line.length() > 0) lines.add(line.toString());
+        return lines;
     }
 
     private void reflow() {
@@ -300,10 +454,17 @@ public class ClickGUI extends GuiScreen {
         // search focus would keep consuming the key that the bind widget is waiting for.
         searchField.unfocus();
 
-        for (Panel panel : panels) {
+        // Topmost panel first, so overlapping columns behave like windows. A click also
+        // raises the panel it landed on, and a header right-click folds the others away.
+        for (int i = drawOrder.size() - 1; i >= 0; i--) {
+            Panel panel = drawOrder.get(i);
             if (panel.isInHeader(mouseX, mouseY)) {
-                if (mouseButton == 0) {
-                    if (mouseX >= panel.getX() + panel.getWidth() - 20 && mouseX <= panel.getX() + panel.getWidth()) {
+                bringToFront(panel);
+                if (mouseButton == 1) {
+                    collapseOthers(panel);
+                } else if (mouseButton == 0) {
+                    if (mouseX >= panel.getX() + panel.getWidth() - 20
+                            && mouseX <= panel.getX() + panel.getWidth()) {
                         panel.toggleCollapsed();
                     } else {
                         panel.startHeaderDrag(mouseX, mouseY);
@@ -311,10 +472,8 @@ public class ClickGUI extends GuiScreen {
                 }
                 return;
             }
-        }
-
-        for (Panel panel : panels) {
             if (!panel.isCollapsed() && panel.contains(mouseX, mouseY)) {
+                bringToFront(panel);
                 panel.onClick(mouseX, mouseY, mouseButton);
                 return;
             }
@@ -381,7 +540,26 @@ public class ClickGUI extends GuiScreen {
             return;
         }
 
+        // Slash or Ctrl+F arms the field without reaching for the mouse.
+        if (keyCode == Keyboard.KEY_SLASH
+                || (keyCode == Keyboard.KEY_F
+                && (Keyboard.isKeyDown(Keyboard.KEY_LCONTROL)
+                || Keyboard.isKeyDown(Keyboard.KEY_RCONTROL)))) {
+            searchField.focus();
+            return;
+        }
+
         if (searchField.isFocused()) {
+            // Enter jumps to the first match, Tab walks the list; otherwise the field keeps
+            // its usual typing, backspace and Escape handling.
+            if (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_NUMPADENTER
+                    || keyCode == Keyboard.KEY_TAB) {
+                boolean backwards = keyCode == Keyboard.KEY_TAB
+                        && (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT)
+                        || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT));
+                focusNextResult(backwards ? -1 : 1);
+                return;
+            }
             searchField.onKey(typedChar, keyCode);
             return;
         }
@@ -404,6 +582,35 @@ public class ClickGUI extends GuiScreen {
         }
 
         super.keyTyped(typedChar, keyCode);
+    }
+
+    /** Expands, scrolls to and flashes the next visible module row. */
+    private void focusNextResult(int direction) {
+        List<ModuleButton> results = new ArrayList<>();
+        for (Panel panel : panels) results.addAll(panel.getVisibleButtons());
+        if (results.isEmpty()) return;
+
+        int index;
+        if (focusedResult == null) {
+            index = direction > 0 ? 0 : results.size() - 1;
+        } else {
+            index = results.indexOf(focusedResult);
+            if (index < 0) index = 0;
+            else index = Math.floorMod(index + direction, results.size());
+        }
+
+        ModuleButton button = results.get(index);
+        focusedResult = button;
+        button.setExpanded(true);
+        button.highlight();
+        for (Panel panel : panels) {
+            if (panel.getVisibleButtons().contains(button)) {
+                if (panel.isCollapsed()) panel.setCollapsed(false);
+                panel.scrollTo(button);
+                bringToFront(panel);
+                break;
+            }
+        }
     }
 
     public void close() {

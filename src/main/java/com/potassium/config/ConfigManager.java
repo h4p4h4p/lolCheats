@@ -69,6 +69,7 @@ public class ConfigManager {
                     + (module.isPersistentEnabled() && module.isEnabled()));
             lines.add(module.getName() + ".key=" + module.getKey());
             lines.add(module.getName() + ".bindMode=" + (module.isHoldBind() ? "hold" : "toggle"));
+            lines.add(module.getName() + ".favorite=" + module.isFavorite());
             for (Setting setting : module.getSettings()) {
                 lines.add(module.getName() + "." + setting.getName() + "=" + setting.toConfigString());
             }
@@ -117,6 +118,7 @@ public class ConfigManager {
             lines.add("Hud.text." + i + ".value=" + text.getText());
             lines.add("Hud.text." + i + ".x=" + text.getX());
             lines.add("Hud.text." + i + ".y=" + text.getY());
+            lines.add("Hud.text." + i + ".padding=" + text.getPadding());
         }
     }
 
@@ -174,7 +176,8 @@ public class ConfigManager {
             String text = values.get("Hud.text." + i + ".value");
             int x = intValue(values, "Hud.text." + i + ".x", 2);
             int y = intValue(values, "Hud.text." + i + ".y", 2 + i * 10);
-            hud.addText(text == null ? "" : text, x, y);
+            TextHudElement element = hud.addText(text == null ? "" : text, x, y);
+            element.setPadding(intValue(values, "Hud.text." + i + ".padding", 0));
         }
     }
 
@@ -472,6 +475,7 @@ public class ConfigManager {
         for (Module module : modules.getModules()) {
             String bindMode = values.get(module.getName() + ".bindMode");
             module.setHoldBind("hold".equalsIgnoreCase(bindMode));
+            module.setFavorite(Boolean.parseBoolean(values.get(module.getName() + ".favorite")));
 
             String enabled = values.get(module.getName() + ".enabled");
             // A hold bind is only meant to be on while its key is down, so never restore it as on.
@@ -493,6 +497,16 @@ public class ConfigManager {
         }
 
         if (hud != null) loadHud(values, hud);
+
+        // The accent now has a HUD colour row as well as the old potassium.accent key. A
+        // config written before the row existed has only the old key, so seed the row from it
+        // instead of letting the row's default banana overwrite a hand-picked colour.
+        HUD hudModule = HUD.get();
+        if (hudModule != null && !CommandManager.rainbow) {
+            if (values.containsKey("HUD.Accent")) hudModule.applyAccent();
+            else hudModule.setAccentValue(Theme.ACCENT);
+        }
+
         loadGuiLayout(values);
     }
 }

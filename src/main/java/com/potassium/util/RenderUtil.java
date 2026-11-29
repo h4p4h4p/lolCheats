@@ -184,9 +184,32 @@ public class RenderUtil {
     public static void drawHudShadow(float x, float y, float w, float h) {
         if (w <= 0f || h <= 0f) return;
         int pad = 2;
-        drawRect(x - pad - 2, y - pad + 1, w + (pad + 2) * 2f, h + (pad + 2) * 2f, 0x0C000000);
-        drawRect(x - pad - 1, y - pad + 1, w + (pad + 1) * 2f, h + (pad + 1) * 2f, 0x14000000);
-        drawRect(x - pad, y - pad, w + pad * 2f, h + pad * 2f, 0x34000000);
+
+        // The three fade layers used to be three Gui.drawRect calls, each one turning texture
+        // off and on again and flushing its own draw. They are one batch now.
+        Tessellator tessellator = Tessellator.getInstance();
+        WorldRenderer wr = tessellator.getWorldRenderer();
+        GlStateManager.enableBlend();
+        GlStateManager.disableTexture2D();
+        GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
+        wr.begin(7, DefaultVertexFormats.POSITION_COLOR);
+        shadowQuad(wr, x - pad - 2, y - pad + 1, w + (pad + 2) * 2f, h + (pad + 2) * 2f, 0x0C000000);
+        shadowQuad(wr, x - pad - 1, y - pad + 1, w + (pad + 1) * 2f, h + (pad + 1) * 2f, 0x14000000);
+        shadowQuad(wr, x - pad, y - pad, w + pad * 2f, h + pad * 2f, 0x34000000);
+        tessellator.draw();
+        GlStateManager.enableTexture2D();
+        GlStateManager.disableBlend();
+    }
+
+    private static void shadowQuad(WorldRenderer wr, float x, float y, float w, float h, int color) {
+        float a = ((color >>> 24) & 0xFF) / 255f;
+        float r = ((color >> 16) & 0xFF) / 255f;
+        float g = ((color >> 8) & 0xFF) / 255f;
+        float b = (color & 0xFF) / 255f;
+        wr.pos(x, y, 0.0D).color(r, g, b, a).endVertex();
+        wr.pos(x, y + h, 0.0D).color(r, g, b, a).endVertex();
+        wr.pos(x + w, y + h, 0.0D).color(r, g, b, a).endVertex();
+        wr.pos(x + w, y, 0.0D).color(r, g, b, a).endVertex();
     }
 
     /**
@@ -353,8 +376,36 @@ public class RenderUtil {
         guiTextScale = scale > 0f ? scale : 1f;
     }
 
+    /** Query drawn as a highlight behind every matching label while the panels are drawn. */
+    private static String highlightQuery;
+
+    /** Sets (or clears, with null) the substring the ClickGUI highlights in panel text. */
+    public static void setSearchHighlight(String query) {
+        highlightQuery = query == null || query.isEmpty()
+                ? null : query.toLowerCase(java.util.Locale.ROOT);
+    }
+
     /** Tahoma text for the ClickGUI, matching Adjust's UI face. */
     public static void drawGuiString(String text, float x, float y, int color) {
+        if (highlightQuery == null || text == null || text.isEmpty()) {
+            GuiFont.drawString(text, x, y, color, false, guiTextScale);
+            return;
+        }
+
+        // A translucent band behind every occurrence, measured with the same face and scale
+        // the text itself uses, so the highlight lines up at both row sizes.
+        float height = GuiFont.height(guiTextScale) + 2f;
+        String lower = text.toLowerCase(java.util.Locale.ROOT);
+        int from = 0;
+        while (true) {
+            int index = lower.indexOf(highlightQuery, from);
+            if (index < 0) break;
+            float start = x + GuiFont.width(text.substring(0, index), false, guiTextScale);
+            float width = GuiFont.width(text.substring(index, index + highlightQuery.length()),
+                    false, guiTextScale);
+            drawRect(start - 1f, y - 1f, width + 2f, height, 0x45FFFFFF);
+            from = index + highlightQuery.length();
+        }
         GuiFont.drawString(text, x, y, color, false, guiTextScale);
     }
 
