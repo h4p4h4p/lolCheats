@@ -81,8 +81,10 @@ public class Criticals extends Module {
             new BooleanSetting("Only While Jump Key", "OnlyWhileJumpKey", false);
     private final BooleanSetting blockCheckSetting =
             new BooleanSetting("Block Check", "BlockCheck", true);
-    private final BooleanSetting visualsSetting =
-            new BooleanSetting("Visuals", "Visuals", false);
+    private final SliderSetting visualCriticalSetting =
+            new SliderSetting("Critical", "Visuals.Critical", 1.0D, 0.0D, 20.0D, 1.0D);
+    private final SliderSetting visualMagicSetting =
+            new SliderSetting("Magic", "Visuals.Magic", 0.0D, 0.0D, 20.0D, 1.0D);
 
     private final SliderSetting jumpRangeSetting =
             new SliderSetting("Jump Range", "Jump.Range", 4.0D, 1.0D, 6.0D, 0.5D);
@@ -126,7 +128,10 @@ public class Criticals extends Module {
         settings.add(onlyKillAuraSetting);
         settings.add(onlyJumpKeySetting);
         settings.add(blockCheckSetting);
-        settings.add(visualsSetting);
+        visualCriticalSetting.setGroup("Visuals");
+        visualMagicSetting.setGroup("Visuals");
+        settings.add(visualCriticalSetting);
+        settings.add(visualMagicSetting);
 
         jumpRangeSetting.setGroup("Jump");
         settings.add(jumpRangeSetting);
@@ -202,9 +207,7 @@ public class Criticals extends Module {
 
         // AttackEntityEvent is after the C02, so this path is for client-only effects and motion
         // that prepares the following hit. The packet modes run in the C02 handler below.
-        if (visualsSetting.getValue() || MODE_VISUAL.equals(mode())) {
-            showCriticals(player, target);
-        }
+        showCriticals(player, target);
 
         if (MODE_LOW_HOP.equals(mode()) && canUsePlayer(player)) {
             if (!player.onGround || target.hurtTime > hurtTimeSetting.getValue()
@@ -329,7 +332,18 @@ public class Criticals extends Module {
     }
 
     private void showCriticals(EntityPlayerSP player, EntityLivingBase target) {
-        player.onCriticalHit(target);
+        int critical = particleCount(visualCriticalSetting);
+        for (int i = 0; i < critical; i++) {
+            player.onCriticalHit(target);
+        }
+        int magic = particleCount(visualMagicSetting);
+        for (int i = 0; i < magic; i++) {
+            player.onEnchantmentCritical(target);
+        }
+    }
+
+    private int particleCount(SliderSetting setting) {
+        return Math.max(0, Math.min(20, (int) Math.round(setting.getValue())));
     }
 
     private void sendAirSeed(EntityPlayerSP player) {
