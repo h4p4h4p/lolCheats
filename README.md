@@ -17,7 +17,7 @@ gradle build
 
 On Windows `cmd` set it with `set JAVA_HOME=C:\Program Files\Java\jdk1.8.0_151` first.
 
-Output: `build/libs/potassium-0.2.jar` — the reobfuscated jar, ready to drop into
+Output: `build/libs/potassium-0.3.jar` — the reobfuscated jar, ready to drop into
 `.minecraft/mods` on Forge 1.8.9.
 
 The first build needs network access: ForgeGradle downloads the 1.8.9 userdev and the

@@ -62,13 +62,13 @@ public class Criticals extends Module {
     public static final String MODE_REWOUND = "Rewound";
     public static final String MODE_LOW_HOP = "LowHop";
     public static final String MODE_VERUS = "Verus";
-    public static final String MODE_VISUAL = "Visual";
+    public static final String MODE_FAKE = "Fake";
 
     private static final String HANDLER_NAME = "potassium_criticals";
 
     private final ModeSetting modeSetting = new ModeSetting("Mode", new String[]{
             MODE_JUMP, MODE_PACKET, MODE_AIR, MODE_NCP, MODE_CUSTOM, MODE_REWOUND,
-            MODE_LOW_HOP, MODE_VERUS, MODE_VISUAL
+            MODE_LOW_HOP, MODE_VERUS, MODE_FAKE
     }, 1);
 
     private final SliderSetting delaySetting =
@@ -213,7 +213,7 @@ public class Criticals extends Module {
 
         // AttackEntityEvent is after the C02, so this path is for client-only effects and motion
         // that prepares the following hit. The packet modes run in the C02 handler below.
-        if (visualsEnabledSetting.getValue() || MODE_VISUAL.equals(mode())) {
+        if (visualsEnabledSetting.getValue() || MODE_FAKE.equals(mode())) {
             showCriticals(player, target);
         }
 

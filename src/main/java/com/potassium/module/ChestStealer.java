@@ -5,8 +5,18 @@ import com.potassium.settings.ModeSetting;
 import com.potassium.settings.RangeSetting;
 import com.potassium.settings.SelectSetting;
 import com.potassium.settings.Setting;
+import com.potassium.settings.SliderSetting;
+import com.potassium.util.ClickArbiter;
+import com.potassium.util.CombatArbiter;
+import com.potassium.util.RotationManager;
+import com.potassium.util.RotationUtil;
+import com.potassium.util.SilentLook;
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockChest;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.gui.inventory.GuiChest;
+import net.minecraft.init.Blocks;
 import net.minecraft.init.Items;
 import net.minecraft.inventory.Container;
 import net.minecraft.inventory.ContainerChest;
@@ -32,13 +42,21 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.item.ItemSword;
 import net.minecraft.potion.Potion;
 import net.minecraft.potion.PotionEffect;
+import net.minecraft.util.BlockPos;
+import net.minecraft.util.EnumFacing;
+import net.minecraft.util.MathHelper;
+import net.minecraft.util.MovingObjectPosition;
+import net.minecraft.util.Vec3;
+import net.minecraft.world.World;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -47,8 +65,8 @@ import java.util.concurrent.ThreadLocalRandom;
  * <p>One inventory click is sent per tick. SelectionMode decides which chest item is taken first,
  * MoveMode picks shift-clicking or a drag-and-drop sequence, QuickSwaps puts a useful item into
  * an empty hotbar slot, and OnFull throws the least useful inventory item when nothing else fits.
- * LB's InventoryCleaner constraints, SilentScreen and ChestAura are not part of this port: they
- * depend on 1.21 container and item-component APIs that 1.8.9 does not expose.</p>
+ * The Aura group ports LB's automatic nearby-chest interaction; InventoryCleaner constraints
+ * and SilentScreen are not part of this port because they depend on 1.21 container APIs.</p>
  */
 public class ChestStealer extends Module {
 
@@ -87,8 +105,26 @@ public class ChestStealer extends Module {
             new BooleanSetting("ChestTitle", "ChestTitle", true);
     private final BooleanSetting chestContainerSetting =
             new BooleanSetting("ChestContainer", "CheckScreenHandlerType", true);
+    private final BooleanSetting auraEnabledSetting =
+            new BooleanSetting("Enabled", "Aura.Enabled", true);
+    private final SliderSetting auraRangeSetting =
+            new SliderSetting("Range", "Aura.Range", 3.0D, 1.0D, 6.0D, 0.5D);
+    private final SliderSetting auraDelaySetting =
+            new SliderSetting("Delay", "Aura.Delay", 5.0D, 1.0D, 80.0D, 1.0D);
+
+    private static final int AURA_SCREEN_TIMEOUT = 20;
+    private static final int AURA_TARGET_TIMEOUT = 40;
+    private static final int AURA_MAX_ATTEMPTS = 4;
 
     private final Minecraft mc = Minecraft.getMinecraft();
+    private final Set<BlockPos> auraHandled = new HashSet<>();
+    private AuraTarget auraTarget;
+    private World auraWorld;
+    private boolean auraAwaitingScreen;
+    private int auraAttempts;
+    private int auraClickTick;
+    private int auraNextActionTick;
+    private int auraTargetSinceTick;
 
     public ChestStealer() {
         super("ChestStealer", Category.PLAYER);
@@ -103,6 +139,12 @@ public class ChestStealer extends Module {
         settings.add(onFullSetting);
         settings.add(chestTitleSetting);
         settings.add(chestContainerSetting);
+        auraEnabledSetting.setGroup("Aura");
+        auraRangeSetting.setGroup("Aura");
+        auraDelaySetting.setGroup("Aura");
+        settings.add(auraEnabledSetting);
+        settings.add(auraRangeSetting);
+        settings.add(auraDelaySetting);
         MinecraftForge.EVENT_BUS.register(this);
     }
 
@@ -112,18 +154,38 @@ public class ChestStealer extends Module {
             return SELECT_DISTANCE.equals(selectionModeSetting.getValue());
         }
         if (setting == orderSetting) return SELECT_INDEX.equals(selectionModeSetting.getValue());
+        if (setting == auraRangeSetting || setting == auraDelaySetting) {
+            return auraEnabledSetting.getValue();
+        }
         return super.isSettingVisible(setting);
     }
 
     @SubscribeEvent
     public void onTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.START || !isEnabled()) return;
-        if (!(mc.currentScreen instanceof GuiChest) || mc.thePlayer == null
-                || mc.playerController == null) {
+        EntityPlayerSP player = mc.thePlayer;
+        if (player == null || mc.theWorld == null || mc.playerController == null) {
+            clearAuraTarget();
             return;
         }
 
-        Container container = mc.thePlayer.openContainer;
+        if (mc.theWorld != auraWorld) {
+            auraWorld = mc.theWorld;
+            auraHandled.clear();
+            clearAuraTarget();
+        }
+
+        if (!(mc.currentScreen instanceof GuiChest)) {
+            if (mc.currentScreen == null) {
+                tickAura(player);
+            } else {
+                clearAuraTarget();
+            }
+            return;
+        }
+
+        onAuraContainerOpened(player);
+        Container container = player.openContainer;
         if (container == null) return;
 
         if (chestContainerSetting.getValue() && !(container instanceof ContainerChest)) return;
@@ -149,8 +211,8 @@ public class ChestStealer extends Module {
             // Blacklisted stacks are deliberately left in the chest; only an actually empty
             // chest should trigger AutoClose.
             if (!chestHasItems && autoCloseSetting.getValue()
-                    && mc.thePlayer.inventory.getItemStack() == null) {
-                mc.thePlayer.closeScreen();
+                    && player.inventory.getItemStack() == null) {
+                player.closeScreen();
             }
             return;
         }
@@ -161,7 +223,7 @@ public class ChestStealer extends Module {
                 if (!isQuickSwapItem(stack)) continue;
                 int hotbar = emptyHotbarSlot(container, chestSize);
                 if (hotbar < 0) continue;
-                mc.playerController.windowClick(container.windowId, slot, hotbar, 2, mc.thePlayer);
+                mc.playerController.windowClick(container.windowId, slot, hotbar, 2, player);
                 return;
             }
         }
@@ -181,7 +243,215 @@ public class ChestStealer extends Module {
         if (MOVE_DRAG.equals(moveModeSetting.getValue())) {
             dragAndDrop(container, slot, chestSize, stack);
         } else {
-            mc.playerController.windowClick(container.windowId, slot, 0, 1, mc.thePlayer);
+            mc.playerController.windowClick(container.windowId, slot, 0, 1, player);
+        }
+    }
+
+    /**
+     * LB's Aura: find a nearby chest, request a silent aim, and open it once the server already
+     * holds that aim. The existing inventory loop then takes over as soon as GuiChest opens.
+     */
+    private void tickAura(EntityPlayerSP player) {
+        if (!auraEnabledSetting.getValue()) {
+            clearAuraTarget();
+            return;
+        }
+        if (player.isDead || player.isSpectator() || player.isUsingItem() || player.isRiding()) {
+            return;
+        }
+
+        int tick = player.ticksExisted;
+        if (auraAwaitingScreen) {
+            if (tick - auraClickTick <= AURA_SCREEN_TIMEOUT) return;
+            auraAwaitingScreen = false;
+            if (auraAttempts >= AURA_MAX_ATTEMPTS) {
+                if (auraTarget != null) markAuraHandled(auraTarget.pos);
+                clearAuraTarget();
+                auraNextActionTick = tick + auraDelayTicks();
+                return;
+            }
+            auraTargetSinceTick = tick;
+        }
+
+        if (auraTarget == null) {
+            if (tick < auraNextActionTick) return;
+            auraTarget = findAuraTarget(player);
+            if (auraTarget == null) {
+                auraNextActionTick = tick + auraDelayTicks();
+                return;
+            }
+            auraAttempts = 0;
+            auraTargetSinceTick = tick;
+        }
+
+        if (!isAuraTargetValid(player, auraTarget)) {
+            clearAuraTarget();
+            return;
+        }
+
+        requestAuraAim(player, auraTarget);
+        // The click must follow the movement packet that carried the aim. The manager's server
+        // rotation is the last one the server has, so one tick of settling is intentional.
+        AuraTarget serverTarget = serverAimTarget(player, auraTarget);
+        if (serverTarget == null) {
+            if (!auraAwaitingScreen && tick - auraTargetSinceTick > AURA_TARGET_TIMEOUT) {
+                clearAuraTarget();
+                auraNextActionTick = tick + auraDelayTicks();
+            }
+            return;
+        }
+        if (tick < auraNextActionTick) return;
+        if (!ClickArbiter.tryUse("ChestAura", ClickArbiter.PRIORITY_ITEM_USE, tick)) return;
+
+        clickAuraTarget(player, serverTarget, tick);
+    }
+
+    private void onAuraContainerOpened(EntityPlayerSP player) {
+        if (!auraAwaitingScreen || auraTarget == null) return;
+        markAuraHandled(auraTarget.pos);
+        clearAuraTarget();
+        auraNextActionTick = player.ticksExisted + auraDelayTicks();
+    }
+
+    private AuraTarget findAuraTarget(EntityPlayerSP player) {
+        double range = auraRangeSetting.getValue();
+        int radius = Math.max(1, (int) Math.ceil(range));
+        int baseX = MathHelper.floor_double(player.posX);
+        int baseY = MathHelper.floor_double(player.posY + player.getEyeHeight());
+        int baseZ = MathHelper.floor_double(player.posZ);
+        Vec3 eyes = player.getPositionEyes(1.0F);
+        AuraTarget best = null;
+        double bestDistance = range * range;
+
+        for (int x = -radius; x <= radius; x++) {
+            for (int y = -radius; y <= radius; y++) {
+                for (int z = -radius; z <= radius; z++) {
+                    BlockPos pos = new BlockPos(baseX + x, baseY + y, baseZ + z);
+                    if (auraHandled.contains(pos)) continue;
+                    Block block = mc.theWorld.getBlockState(pos).getBlock();
+                    if (!isChestBlock(block)) continue;
+
+                    Vec3 centre = new Vec3(pos.getX() + 0.5D, pos.getY() + 0.5D,
+                            pos.getZ() + 0.5D);
+                    double distance = eyes.distanceTo(centre);
+                    if (distance > range || distance >= bestDistance) continue;
+
+                    MovingObjectPosition hit = mc.theWorld.rayTraceBlocks(
+                            eyes, centre, false, true, false);
+                    if (hit == null || hit.typeOfHit != MovingObjectPosition.MovingObjectType.BLOCK
+                            || hit.getBlockPos() == null || !pos.equals(hit.getBlockPos())
+                            || hit.sideHit == null) {
+                        continue;
+                    }
+
+                    bestDistance = distance;
+                    best = new AuraTarget(pos, hit.sideHit, hit.hitVec);
+                }
+            }
+        }
+        return best;
+    }
+
+    private void requestAuraAim(EntityPlayerSP player, AuraTarget target) {
+        float[] rotations = RotationUtil.getRotations(target.hitVec, player.getPositionEyes(1.0F));
+        RotationManager.request("ChestAura", CombatArbiter.PRIORITY_MOVEMENT,
+                rotations[0], rotations[1], SilentLook.MovementFix.NONE, false);
+    }
+
+    /**
+     * Ray-casts from the rotation the server already holds. The returned target uses the face
+     * the server ray actually hit, which may differ from the camera's face by a few pixels.
+     */
+    private AuraTarget serverAimTarget(EntityPlayerSP player, AuraTarget target) {
+        float yaw = RotationManager.hasServerRotation()
+                ? RotationManager.serverYaw() : player.rotationYaw;
+        float pitch = RotationManager.hasServerRotation()
+                ? RotationManager.serverPitch() : player.rotationPitch;
+        Vec3 eyes = player.getPositionEyes(1.0F);
+        Vec3 look = lookVector(yaw, pitch);
+        double reach = Math.min(auraRangeSetting.getValue(),
+                mc.playerController.getBlockReachDistance());
+        Vec3 end = eyes.addVector(look.xCoord * reach, look.yCoord * reach, look.zCoord * reach);
+        MovingObjectPosition hit = mc.theWorld.rayTraceBlocks(eyes, end, false, true, false);
+        if (hit == null || hit.typeOfHit != MovingObjectPosition.MovingObjectType.BLOCK
+                || hit.getBlockPos() == null || !target.pos.equals(hit.getBlockPos())
+                || hit.sideHit == null || hit.hitVec == null) {
+            return null;
+        }
+        return new AuraTarget(target.pos, hit.sideHit, hit.hitVec);
+    }
+
+    private void clickAuraTarget(EntityPlayerSP player, AuraTarget target, int tick) {
+        mc.objectMouseOver = new MovingObjectPosition(target.hitVec, target.sideHit, target.pos);
+        boolean clicked = mc.playerController.onPlayerRightClick(player, mc.theWorld,
+                player.getHeldItem(), target.pos, target.sideHit, target.hitVec);
+        if (clicked) player.swingItem();
+
+        auraAttempts++;
+        auraClickTick = tick;
+        auraTargetSinceTick = tick;
+        auraAwaitingScreen = clicked;
+        auraNextActionTick = tick + auraDelayTicks();
+        if (!clicked && auraAttempts >= AURA_MAX_ATTEMPTS) {
+            markAuraHandled(target.pos);
+            clearAuraTarget();
+        }
+    }
+
+    private boolean isAuraTargetValid(EntityPlayerSP player, AuraTarget target) {
+        if (auraHandled.contains(target.pos)) return false;
+        if (!isChestBlock(mc.theWorld.getBlockState(target.pos).getBlock())) return false;
+        Vec3 centre = new Vec3(target.pos.getX() + 0.5D, target.pos.getY() + 0.5D,
+                target.pos.getZ() + 0.5D);
+        return player.getPositionEyes(1.0F).distanceTo(centre) <= auraRangeSetting.getValue();
+    }
+
+    private static boolean isChestBlock(Block block) {
+        return block == Blocks.chest || block == Blocks.trapped_chest
+                || block == Blocks.ender_chest;
+    }
+
+    /** Once a chest has been opened, do not immediately open either half again. */
+    private void markAuraHandled(BlockPos pos) {
+        auraHandled.add(pos);
+        Block block = mc.theWorld.getBlockState(pos).getBlock();
+        if (!(block instanceof BlockChest)) return;
+        for (EnumFacing facing : EnumFacing.HORIZONTALS) {
+            BlockPos neighbour = pos.offset(facing);
+            if (mc.theWorld.getBlockState(neighbour).getBlock() == block) {
+                auraHandled.add(neighbour);
+            }
+        }
+    }
+
+    private int auraDelayTicks() {
+        return Math.max(1, Math.min(80, (int) Math.round(auraDelaySetting.getValue())));
+    }
+
+    private void clearAuraTarget() {
+        auraTarget = null;
+        auraAwaitingScreen = false;
+        auraAttempts = 0;
+    }
+
+    private static Vec3 lookVector(float yaw, float pitch) {
+        float f = MathHelper.cos(-yaw * 0.017453292F - (float) Math.PI);
+        float f1 = MathHelper.sin(-yaw * 0.017453292F - (float) Math.PI);
+        float f2 = -MathHelper.cos(-pitch * 0.017453292F);
+        float f3 = MathHelper.sin(-pitch * 0.017453292F);
+        return new Vec3(f1 * f2, f3, f * f2);
+    }
+
+    private static final class AuraTarget {
+
+        final BlockPos pos;
+        final EnumFacing sideHit;
+        final Vec3 hitVec;
+
+        AuraTarget(BlockPos pos, EnumFacing sideHit, Vec3 hitVec) {
+            this.pos = pos;
+            this.sideHit = sideHit;
+            this.hitVec = hitVec;
         }
     }
 
@@ -411,9 +681,15 @@ public class ChestStealer extends Module {
 
     @Override
     public void onEnable() {
+        auraWorld = mc.theWorld;
+        auraHandled.clear();
+        auraNextActionTick = 0;
+        clearAuraTarget();
     }
 
     @Override
     public void onDisable() {
+        auraHandled.clear();
+        clearAuraTarget();
     }
 }
