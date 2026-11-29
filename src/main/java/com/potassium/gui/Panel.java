@@ -97,20 +97,6 @@ public class Panel {
         return visibleButtons().size();
     }
 
-    /** The module row under the cursor, for the ClickGUI's tooltip. */
-    public ModuleButton getModuleButtonAt(float mx, float my) {
-        if (collapsed || mx < x || mx > x + bodyWidth()) return null;
-        float bodyTop = y + HEADER_HEIGHT;
-        if (my < bodyTop || my > bodyTop + viewHeight()) return null;
-        float by = bodyTop - scroll;
-        for (ModuleButton button : visibleButtons()) {
-            float bh = button.getHeight();
-            if (my >= by && my <= by + 13f) return button;
-            by += bh;
-        }
-        return null;
-    }
-
     private float contentHeight() {
         float h = 0f;
         for (ModuleButton button : visibleButtons()) h += button.getHeight();
@@ -378,7 +364,7 @@ public class Panel {
                 by += bh;
             }
         } finally {
-            // The query must not leak into headers, the search field or the tooltip.
+            // The query must not leak into headers or the search field.
             RenderUtil.setSearchHighlight(null);
             if (clipped) RenderUtil.disableScissor();
         }

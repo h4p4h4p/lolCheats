@@ -26,7 +26,7 @@ import java.util.Map;
 public class ConfigManager {
 
     private static final String CONFIG_VERSION_KEY = "potassium.configVersion";
-    private static final String CONFIG_VERSION = "13";
+    private static final String CONFIG_VERSION = "14";
 
     private final File file;
 
@@ -71,7 +71,7 @@ public class ConfigManager {
             lines.add(module.getName() + ".bindMode=" + (module.isHoldBind() ? "hold" : "toggle"));
             lines.add(module.getName() + ".favorite=" + module.isFavorite());
             for (Setting setting : module.getSettings()) {
-                lines.add(module.getName() + "." + setting.getName() + "=" + setting.toConfigString());
+                lines.add(module.getName() + "." + setting.getConfigKey() + "=" + setting.toConfigString());
             }
         }
         if (hud != null) saveHud(lines, hud);
@@ -472,6 +472,33 @@ public class ConfigManager {
             values.put("Scaffold.Delay", oldPlaceDelay + "-" + oldPlaceDelay);
         }
 
+        // Timer's single Speed is Classic mode's speed now. The module used to have no mode
+        // choice, so a config written before v14 keeps its number in Classic.
+        if (configVersion < 14) {
+            copyValue(values, "Timer.Speed", "Timer.Classic.Speed");
+            copyValue(values, "NoFall.Fall Distance", "NoFall.FallDistance");
+
+            // NoFall's old list was Packet, Spoof. Both indices moved into the 0.43.0 list.
+            String oldNoFallMode = values.get("NoFall.Mode");
+            if ("0".equals(oldNoFallMode)) values.put("NoFall.Mode", "3");
+            else if ("1".equals(oldNoFallMode)) values.put("NoFall.Mode", "0");
+
+            // NoSlowdown's old Vanilla/NCP switch became the Blocking mode tree. NCP was a
+            // sword-release bypass, so it maps to Reuse; the item toggles map to the trees.
+            String oldNoSlowMode = values.get("NoSlowdown.Mode");
+            if ("1".equals(oldNoSlowMode)) values.putIfAbsent("NoSlowdown.Blocking.Mode", "1");
+            String oldItems = values.get("NoSlowdown.Items");
+            if ("false".equalsIgnoreCase(oldItems)) {
+                values.putIfAbsent("NoSlowdown.Blocking.Enabled", "false");
+                values.putIfAbsent("NoSlowdown.Consume.Enabled", "false");
+                values.putIfAbsent("NoSlowdown.Bow.Enabled", "false");
+            }
+            String oldSoulSand = values.get("NoSlowdown.Soul Sand");
+            if ("false".equalsIgnoreCase(oldSoulSand)) {
+                values.putIfAbsent("NoSlowdown.Soulsand.Enabled", "false");
+            }
+        }
+
         for (Module module : modules.getModules()) {
             String bindMode = values.get(module.getName() + ".bindMode");
             module.setHoldBind("hold".equalsIgnoreCase(bindMode));
@@ -491,7 +518,7 @@ public class ConfigManager {
                 }
             }
             for (Setting setting : module.getSettings()) {
-                String value = values.get(module.getName() + "." + setting.getName());
+                String value = values.get(module.getName() + "." + setting.getConfigKey());
                 if (value != null) setting.fromConfigString(value);
             }
         }

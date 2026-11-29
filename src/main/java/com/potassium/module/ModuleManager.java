@@ -47,7 +47,6 @@ public class ModuleManager {
         modules.add(new StorageESP());
         modules.add(new Scoreboard());
         modules.add(new Fullbright());
-        modules.add(new Ambiance());
         modules.add(new CameraView());
         modules.add(new NoFOV());
         modules.add(new FreeLook());
@@ -55,13 +54,11 @@ public class ModuleManager {
         modules.add(new ViewModel());
         modules.add(new Rotations());
         modules.add(new HUD());
-        modules.add(new MotionBlur());
         modules.add(new ClientSpoofer());
         modules.add(new Flight());
         modules.add(new AntiVoid());
         modules.add(new NoFall());
         modules.add(new Step());
-        modules.add(new Regen());
         modules.add(new NoRotate());
         modules.add(new AutoReconnect());
         modules.add(new AntiAFK());

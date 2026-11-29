@@ -10,7 +10,11 @@ public class ModeSetting extends Setting {
     private int index;
 
     public ModeSetting(String name, String[] options, int defaultIndex) {
-        super(name);
+        this(name, name, options, defaultIndex);
+    }
+
+    public ModeSetting(String name, String configKey, String[] options, int defaultIndex) {
+        super(name, configKey);
         this.options = options;
         this.index = normalise(defaultIndex, options.length);
         captureDefault();

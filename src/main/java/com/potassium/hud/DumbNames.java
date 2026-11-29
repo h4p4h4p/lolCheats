@@ -16,7 +16,6 @@ public final class DumbNames {
 
     static {
         NAMES.put("AimAssist", "Politely Aimbot");
-        NAMES.put("Ambiance", "Weather Channel");
         NAMES.put("AntiAFK", "Not a Robot");
         NAMES.put("AntiBot", "NPC Bully");
         NAMES.put("AntiKnockback", "Immovable Object");
@@ -48,14 +47,12 @@ public final class DumbNames {
         NAMES.put("KillAura", "Hug Dispenser");
         NAMES.put("LeftClicker", "Click Spammer");
         NAMES.put("MoreKB", "Yeet Stick");
-        NAMES.put("Motion Blur", "Drunk Goggles");
         NAMES.put("No Click Delay", "Instant Gratification");
         NAMES.put("NoFOV", "Blind Spot");
         NAMES.put("NoFall", "Feather Feet");
         NAMES.put("NoRotate", "Neck Stiffener");
         NAMES.put("NoSlowdown", "Buttered Feet");
         NAMES.put("Reach", "Stretchy Arms");
-        NAMES.put("Regen", "Health Goblin");
         NAMES.put("RightClicker", "Right Click Enjoyer");
         NAMES.put("Rotations", "Neck Cracker");
         NAMES.put("Scaffold", "Bridge Goblin");

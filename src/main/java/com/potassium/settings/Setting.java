@@ -3,11 +3,21 @@ package com.potassium.settings;
 public abstract class Setting {
 
     private final String name;
+    private final String configKey;
     private String defaultConfig = "";
     private String group;
 
     protected Setting(String name) {
+        this(name, name);
+    }
+
+    /**
+     * @param configKey the key used in the config file. Mode trees reuse display names such as
+     *                  "FallDistance", so the key carries the mode prefix instead.
+     */
+    protected Setting(String name, String configKey) {
         this.name = name;
+        this.configKey = configKey;
     }
 
     /** Call at the end of the subclass constructor so right-click reset has something to restore. */
@@ -21,6 +31,10 @@ public abstract class Setting {
 
     public String getName() {
         return name;
+    }
+
+    public String getConfigKey() {
+        return configKey;
     }
 
     /**

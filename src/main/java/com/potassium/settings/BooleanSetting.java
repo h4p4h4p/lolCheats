@@ -5,7 +5,11 @@ public class BooleanSetting extends Setting {
     private boolean value;
 
     public BooleanSetting(String name, boolean value) {
-        super(name);
+        this(name, name, value);
+    }
+
+    public BooleanSetting(String name, String configKey, boolean value) {
+        super(name, configKey);
         this.value = value;
         captureDefault();
     }

@@ -192,7 +192,6 @@ public class ClickGUI extends GuiScreen {
                     RenderUtil.setGuiTextScale(previousTextScale);
                 }
                 drawSearchCount();
-                drawModuleTooltip(mx, my);
             } finally {
                 GuiFont.endBatch();
             }
@@ -214,88 +213,6 @@ public class ClickGUI extends GuiScreen {
         RenderUtil.drawGuiString(text, tx,
                 RenderUtil.guiTextY(searchField.getY(), searchField.getHeight()),
                 count == 0 ? Theme.TEXT_FAINT : Theme.TEXT_GRAY);
-    }
-
-    /** Name, one-line description and controls for the module row under the cursor. */
-    private void drawModuleTooltip(int mx, int my) {
-        if (searchField.contains(mx, my)) return;
-        ModuleButton hovered = null;
-        for (int i = drawOrder.size() - 1; i >= 0; i--) {
-            hovered = drawOrder.get(i).getModuleButtonAt(mx, my);
-            if (hovered != null) break;
-        }
-        if (hovered == null) return;
-
-        Module module = hovered.getModule();
-        List<String> lines = new ArrayList<>();
-        List<Integer> colors = new ArrayList<>();
-        float width = RenderUtil.getGuiTextWidth(module.getName()) + 4f;
-
-        lines.add(module.getName());
-        colors.add(Theme.ACCENT);
-
-        String description = ModuleDescriptions.describe(module.getName());
-        if (description != null && !description.isEmpty()) {
-            for (String line : wrap(description, 190f)) {
-                lines.add(line);
-                colors.add(Theme.TEXT_DIM);
-                width = Math.max(width, RenderUtil.getGuiTextWidth(line));
-            }
-        }
-
-        String key = "Unbound";
-        if (module.getKey() > 0) {
-            String name = Keyboard.getKeyName(module.getKey());
-            key = name == null || name.isEmpty() ? "Key " + module.getKey() : name;
-            if (module.isHoldBind()) key += " (Hold)";
-        }
-        lines.add("Key: " + key);
-        colors.add(Theme.TEXT_GRAY);
-        width = Math.max(width, RenderUtil.getGuiTextWidth("Key: " + key));
-
-        String hint = "LMB toggle  ·  RMB settings  ·  MMB favourite";
-        lines.add(hint);
-        colors.add(Theme.TEXT_FAINT);
-        width = Math.max(width, RenderUtil.getGuiTextWidth(hint));
-
-        float lineHeight = RenderUtil.getGuiTextHeight() + 2f;
-        float w = width + 12f;
-        float h = lines.size() * lineHeight + 8f;
-        float tx = Math.min(mx + 10f, viewWidth() - w - 2f);
-        float ty = Math.min(my + 12f, viewHeight() - h - 2f);
-        if (tx < 2f) tx = 2f;
-        if (ty < 2f) ty = 2f;
-
-        RenderUtil.drawRect(tx, ty, w, h, 0xF014161C);
-        RenderUtil.drawRect(tx, ty, w, 1, Theme.PANEL_BORDER);
-        RenderUtil.drawRect(tx, ty + h - 1, w, 1, Theme.PANEL_BORDER);
-        RenderUtil.drawRect(tx, ty, 1, h, Theme.PANEL_BORDER);
-        RenderUtil.drawRect(tx + w - 1, ty, 1, h, Theme.PANEL_BORDER);
-
-        float ly = ty + 4f;
-        for (int i = 0; i < lines.size(); i++) {
-            RenderUtil.drawGuiString(lines.get(i), tx + 6f, ly, colors.get(i));
-            ly += lineHeight;
-        }
-    }
-
-    /** Greedy word wrap for the tooltip description. */
-    private List<String> wrap(String text, float maxWidth) {
-        List<String> lines = new ArrayList<>();
-        StringBuilder line = new StringBuilder();
-        for (String word : text.split(" ")) {
-            String candidate = line.length() == 0 ? word : line + " " + word;
-            if (line.length() > 0 && RenderUtil.getGuiTextWidth(candidate) > maxWidth) {
-                lines.add(line.toString());
-                line.setLength(0);
-                line.append(word);
-            } else {
-                line.setLength(0);
-                line.append(candidate);
-            }
-        }
-        if (line.length() > 0) lines.add(line.toString());
-        return lines;
     }
 
     private void reflow() {

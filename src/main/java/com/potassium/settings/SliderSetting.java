@@ -8,7 +8,11 @@ public class SliderSetting extends Setting {
     private double value;
 
     public SliderSetting(String name, double value, double min, double max, double step) {
-        super(name);
+        this(name, name, value, min, max, step);
+    }
+
+    public SliderSetting(String name, String configKey, double value, double min, double max, double step) {
+        super(name, configKey);
         this.min = min;
         this.max = max;
         this.step = step;

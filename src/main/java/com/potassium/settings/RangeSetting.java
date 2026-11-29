@@ -17,7 +17,12 @@ public class RangeSetting extends Setting {
     private boolean typedBeyondRange;
 
     public RangeSetting(String name, double low, double high, double min, double max, double step) {
-        super(name);
+        this(name, name, low, high, min, max, step);
+    }
+
+    public RangeSetting(String name, String configKey, double low, double high,
+                        double min, double max, double step) {
+        super(name, configKey);
         this.min = min;
         this.max = max;
         this.step = step;

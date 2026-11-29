@@ -184,6 +184,12 @@ public class KillAura extends Module {
     private int lastBlinkDamageTick = -1;
     private final Random blinkRandom = new Random();
 
+    /** Timer's NormalizeDuringCombat checks this instead of keeping a second combat clock. */
+    public static boolean hasTarget() {
+        return instance != null && instance.isEnabled() && instance.target != null
+                && instance.target.isEntityAlive();
+    }
+
     public KillAura() {
         super("KillAura", Category.COMBAT);
         instance = this;
@@ -706,7 +712,7 @@ public class KillAura extends Module {
         double cosPitch = Math.cos(pitchRadians);
         Vec3 direction = new Vec3(-Math.sin(yawRadians) * cosPitch, -Math.sin(pitchRadians),
                 Math.cos(yawRadians) * cosPitch);
-        double reach = Reach.extend(reachSetting.getValue());
+        double reach = Reach.extendEntity(reachSetting.getValue());
         Vec3 end = eyes.addVector(direction.xCoord * reach,
                 direction.yCoord * reach, direction.zCoord * reach);
 
@@ -741,7 +747,9 @@ public class KillAura extends Module {
         float currentPitch = player.rotationPitch;
         float fov = (float) fovSetting.getValue();
 
-        double maxDistance = rangeSetting.getValue();
+        // Reach's entity range group is the 0.43.0 attack range; keep the aura's own range as
+        // the floor so a lower Reach setting cannot shrink a deliberately longer Aura range.
+        double maxDistance = Reach.extendEntity(rangeSetting.getValue());
         List<TargetCandidate> candidates = new ArrayList<>();
 
         for (Entity entity : mc.theWorld.loadedEntityList) {
@@ -767,7 +775,8 @@ public class KillAura extends Module {
             float yawDifference = Math.abs(MathHelper.wrapAngleTo180_float(yaw - currentYaw));
             float pitchDifference = Math.abs(pitch - currentPitch);
             if (yawDifference > fov || pitchDifference > fov) continue;
-            if (wallCheckSetting.getValue() && aimPoint(living) == null) continue;
+            if (wallCheckSetting.getValue() && aimPoint(living) == null
+                    && hitDistance(living) > Reach.throughWallsRange()) continue;
 
             candidates.add(new TargetCandidate(living, scoreTarget(living, distance)));
         }
