@@ -3,23 +3,35 @@ package com.potassium.module;
 import com.potassium.settings.BooleanSetting;
 import com.potassium.settings.ModeSetting;
 import com.potassium.settings.RangeSetting;
+import com.potassium.settings.SelectSetting;
 import com.potassium.settings.Setting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.inventory.GuiChest;
+import net.minecraft.init.Items;
 import net.minecraft.inventory.Container;
 import net.minecraft.inventory.ContainerChest;
 import net.minecraft.inventory.Slot;
 import net.minecraft.item.Item;
+import net.minecraft.item.ItemAppleGold;
 import net.minecraft.item.ItemArmor;
 import net.minecraft.item.ItemAxe;
 import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemBow;
+import net.minecraft.item.ItemBucket;
+import net.minecraft.item.ItemBucketMilk;
+import net.minecraft.item.ItemEgg;
+import net.minecraft.item.ItemEnderPearl;
+import net.minecraft.item.ItemExpBottle;
+import net.minecraft.item.ItemFishingRod;
 import net.minecraft.item.ItemFood;
 import net.minecraft.item.ItemPickaxe;
 import net.minecraft.item.ItemPotion;
+import net.minecraft.item.ItemSnowball;
 import net.minecraft.item.ItemSpade;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.ItemSword;
+import net.minecraft.potion.Potion;
+import net.minecraft.potion.PotionEffect;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
@@ -53,6 +65,10 @@ public class ChestStealer extends Module {
 
     private final BooleanSetting autoCloseSetting =
             new BooleanSetting("AutoClose", "AutoClose", true);
+    private final SelectSetting blacklistSetting = new SelectSetting("Blacklist", new String[]{
+            "Armor", "Healing", "Potions", "Food", "Swords", "Pickaxes", "Shovels", "Axes",
+            "Fishing Rods", "Buckets", "Bows", "Arrows", "Projectiles", "Blocks"
+    });
     private final ModeSetting selectionModeSetting = new ModeSetting("SelectionMode", "SelectionMode",
             new String[]{SELECT_VALUE, SELECT_DISTANCE, SELECT_INDEX, SELECT_RANDOM}, 0);
     private final ModeSetting startItemSetting = new ModeSetting("StartItem", "Distance.StartItem",
@@ -77,6 +93,7 @@ public class ChestStealer extends Module {
     public ChestStealer() {
         super("ChestStealer", Category.PLAYER);
         settings.add(autoCloseSetting);
+        settings.add(blacklistSetting);
         settings.add(selectionModeSetting);
         settings.add(startItemSetting);
         settings.add(randomFactorSetting);
@@ -120,12 +137,19 @@ public class ChestStealer extends Module {
         if (chestSize <= 0) return;
 
         List<Integer> items = new ArrayList<>();
+        boolean chestHasItems = false;
         for (int i = 0; i < chestSize; i++) {
-            if (container.getSlot(i).getHasStack()) items.add(i);
+            ItemStack stack = container.getSlot(i).getStack();
+            if (stack == null) continue;
+            chestHasItems = true;
+            if (!isBlacklisted(stack)) items.add(i);
         }
 
         if (items.isEmpty()) {
-            if (autoCloseSetting.getValue() && mc.thePlayer.inventory.getItemStack() == null) {
+            // Blacklisted stacks are deliberately left in the chest; only an actually empty
+            // chest should trigger AutoClose.
+            if (!chestHasItems && autoCloseSetting.getValue()
+                    && mc.thePlayer.inventory.getItemStack() == null) {
                 mc.thePlayer.closeScreen();
             }
             return;
@@ -298,6 +322,62 @@ public class ChestStealer extends Module {
                 || item instanceof ItemArmor || item instanceof ItemPotion;
     }
 
+    /** Categories the user wants to leave in the chest. */
+    private boolean isBlacklisted(ItemStack stack) {
+        if (stack == null) return false;
+        Item item = stack.getItem();
+
+        // Healing items are governed only by their own option. Otherwise Food would also
+        // catch golden apples and Potions every healing potion, so unchecking Healing would
+        // still leave them in the chest.
+        if (isHealing(stack)) return blacklistSetting.isSelected("Healing");
+
+        if (blacklistSetting.isSelected("Armor") && item instanceof ItemArmor) return true;
+        if (blacklistSetting.isSelected("Potions") && item instanceof ItemPotion) return true;
+        if (blacklistSetting.isSelected("Food") && item instanceof ItemFood) return true;
+        if (blacklistSetting.isSelected("Swords") && item instanceof ItemSword) return true;
+        if (blacklistSetting.isSelected("Pickaxes") && item instanceof ItemPickaxe) return true;
+        if (blacklistSetting.isSelected("Shovels") && item instanceof ItemSpade) return true;
+        if (blacklistSetting.isSelected("Axes") && item instanceof ItemAxe) return true;
+        if (blacklistSetting.isSelected("Fishing Rods") && item instanceof ItemFishingRod) return true;
+        if (blacklistSetting.isSelected("Buckets") && isBucket(item)) return true;
+        if (blacklistSetting.isSelected("Bows") && item instanceof ItemBow) return true;
+        if (blacklistSetting.isSelected("Arrows") && isArrow(item)) return true;
+        if (blacklistSetting.isSelected("Projectiles") && isProjectile(item)) return true;
+        return blacklistSetting.isSelected("Blocks") && item instanceof ItemBlock;
+    }
+
+    /** Empty, water, lava and milk buckets. */
+    private static boolean isBucket(Item item) {
+        return item instanceof ItemBucket || item instanceof ItemBucketMilk;
+    }
+
+    /** 1.8.9 has no ItemArrow class; the arrow item is registered directly. */
+    private static boolean isArrow(Item item) {
+        return item == Items.arrow;
+    }
+
+    /** Anything thrown or fired: arrows, snowballs, eggs, ender pearls and XP bottles. */
+    private static boolean isProjectile(Item item) {
+        return isArrow(item) || item instanceof ItemSnowball || item instanceof ItemEgg
+                || item instanceof ItemEnderPearl || item instanceof ItemExpBottle;
+    }
+
+    /** Golden apples and potions that restore health or apply Regeneration. */
+    private static boolean isHealing(ItemStack stack) {
+        Item item = stack.getItem();
+        if (item instanceof ItemAppleGold) return true;
+        if (!(item instanceof ItemPotion)) return false;
+
+        List<PotionEffect> effects = ((ItemPotion) item).getEffects(stack);
+        if (effects == null) return false;
+        for (PotionEffect effect : effects) {
+            int id = effect.getPotionID();
+            if (id == Potion.heal.id || id == Potion.regeneration.id) return true;
+        }
+        return false;
+    }
+
     /** A compact version of LB's category priority used to order chest items by value. */
     private static int valueOf(ItemStack stack) {
         if (stack == null) return 0;
@@ -323,7 +403,8 @@ public class ChestStealer extends Module {
         int chestSize = chestSlots(container);
         int remaining = 0;
         for (int i = 0; i < chestSize; i++) {
-            if (container.getSlot(i).getHasStack()) remaining++;
+            ItemStack stack = container.getSlot(i).getStack();
+            if (stack != null && !isBlacklisted(stack)) remaining++;
         }
         return remaining == 0 ? null : Integer.toString(remaining);
     }
