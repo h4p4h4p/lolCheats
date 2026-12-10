@@ -14,9 +14,9 @@ buildscript {
 apply plugin: "java"
 apply plugin: "net.minecraftforge.gradle.forge"
 
-version = "0.3"
-group = "com.potassium"
-archivesBaseName = "potassium"
+version = "0.4-beta"
+group = "com.twocrit"
+archivesBaseName = "twocrit"
 
 sourceCompatibility = targetCompatibility = JavaVersion.VERSION_1_8
 compileJava.options.encoding = "UTF-8"

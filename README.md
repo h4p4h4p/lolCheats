@@ -1,8 +1,8 @@
 ## Mod by AL3XMABAH0
 * Use % for chat CMDS
-* Check Releases for Potassium jars and srcs.
+* Check Releases for TwoCrit jars and srcs.
 * Only runs with Forge 1.8.9
-* NCP bypasses aren't that good yet, don't trust my Vulcan bypasses either. I just based them off opensource versions.
+* Bypasses aren't that good yet, so use at your own risk.
 ## Building
 
 Requirements: **JDK 8** and **Gradle 4.10.x**. ForgeGradle 2.1 does not run on newer Gradle,
@@ -17,7 +17,7 @@ gradle build
 
 On Windows `cmd` set it with `set JAVA_HOME=C:\Program Files\Java\jdk1.8.0_151` first.
 
-Output: `build/libs/potassium-0.3.jar` — the reobfuscated jar, ready to drop into
+Output: `build/libs/twocrit-0.4-beta.jar` — the reobfuscated jar, ready to drop into
 `.minecraft/mods` on Forge 1.8.9.
 
 The first build needs network access: ForgeGradle downloads the 1.8.9 userdev and the
