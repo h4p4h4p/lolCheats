@@ -3,6 +3,7 @@
 * Check Releases for TwoCrit jars and srcs.
 * Only runs with Forge 1.8.9
 * Bypasses aren't that good yet, so use at your own risk.
+* Scaffold logic is fixed. :)
 ## Building
 
 Requirements: **JDK 8** and **Gradle 4.10.x**. ForgeGradle 2.1 does not run on newer Gradle,
