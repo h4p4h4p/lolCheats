@@ -3,16 +3,19 @@ package com.twocrit.module;
 import com.twocrit.command.CommandManager;
 import com.twocrit.settings.BooleanSetting;
 import com.twocrit.settings.SelectSetting;
+import com.twocrit.settings.SliderSetting;
 import com.twocrit.util.Friends;
 import com.twocrit.util.PacketBus;
 import com.twocrit.util.SilentLook;
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.network.NetworkPlayerInfo;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.init.Blocks;
 import net.minecraft.network.Packet;
+import net.minecraft.network.play.server.S0BPacketAnimation;
 import net.minecraft.network.play.server.S12PacketEntityVelocity;
 import net.minecraft.network.play.server.S14PacketEntity;
 import net.minecraft.network.play.server.S14PacketEntity.S15PacketEntityRelMove;
@@ -24,8 +27,10 @@ import net.minecraft.potion.PotionEffect;
 import net.minecraft.util.AxisAlignedBB;
 import net.minecraft.util.BlockPos;
 import net.minecraft.util.MathHelper;
+import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.Vec3;
 import net.minecraft.world.World;
+import net.minecraft.world.WorldSettings;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
@@ -36,6 +41,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -44,38 +50,42 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
- * Client-side approximation of the NoCheatPlus checks.
+ * Anticheat: a client-side detector that follows the rules of NoCheatPlus and Intave.
  *
- * <p>The movement side follows SurvivalFly's horizontal envelope: its
- * {@code Magic.WALK_SPEED} of 0.221, the 1.3 sprint multiplier (0.2873), the
- * {@code Magic.FRICTION_MEDIUM_AIR} allowance of 0.98 against the previous move,
- * the 2.5 ice modifier and the 0.13 sneak / 0.16 using-item speeds. A single fast
- * move is not enough to report: excess accumulates and decays, and a position
- * burst from a lagging connection resets the window instead of counting as speed.</p>
+ * <p>The movement side follows NCP's SurvivalFly envelope: its {@code Magic.WALK_SPEED}
+ * of 0.221, the 1.3 sprint multiplier (0.2873), the {@code Magic.FRICTION_MEDIUM_AIR}
+ * allowance of 0.98 against the previous move, the 2.5 ice modifier and the 0.13 sneak /
+ * 0.16 using-item speeds. A single fast move is not enough to report: excess accumulates
+ * and decays, and a position burst from a lagging connection resets the window instead of
+ * counting as speed. Intave's Physics rules add the creative-game-mode exemptions, the
+ * item-use slowdown check and the sprint checks for sneaking, blindness and moving
+ * backwards.</p>
  *
- * <p>The fight side takes its distances from NCP's FightConfig: the 4.4 block
- * survival reach, and the 15 attacks/second Speed limit. Hits are read from the
- * server's hurt status packets rather than from {@code hurtTime}, so a target that
- * is hit on every tick (and therefore keeps its hurt timer pinned) still counts.
- * A swing is only attributed to entities inside the attacker's view cone, so two
- * nearby fights are not mixed together, and a swing that hurt more than one entity
- * is reported as a multi-target aura.</p>
+ * <p>The fight side takes its distances from NCP's FightConfig: the 4.4 block survival
+ * reach (6.0 in creative), and the 15 attacks/second Speed limit. Hits are read from the
+ * server's hurt status packets rather than from {@code hurtTime}, so a target that is hit
+ * on every tick still counts. A swing is only attributed to entities inside the attacker's
+ * view cone, so two nearby fights are not mixed together. Intave's AttackRaytrace supplies
+ * the Hitbox and Wall checks: the attacker's own eye ray must meet the target's hitbox and
+ * must not pass through a solid block. NoSwing follows NCP's Fight check and reads the
+ * server's arm animation packets.</p>
  *
- * <p>Velocity is checked from the server's own knockback packet: after an S12 that
- * carries upward motion, the victim has to rise over the next three ticks. A client
- * that cancels knockback stays on the ground instead. Local motion fields are not
- * used, because they are this client's prediction rather than evidence of what the
- * other client did.</p>
+ * <p>Velocity is checked from the server's own knockback packet: after an S12 that carries
+ * upward motion, the victim has to rise over the next three ticks. A client that cancels
+ * knockback stays on the ground instead. Local motion fields are not used, because they are
+ * this client's prediction rather than evidence of what the other client did.</p>
  *
- * <p>Timer, AutoClicker and Fly use the same packet/position history: position
- * packet rate, swing interval spread and hovering without support below.</p>
+ * <p>Timer, AutoClicker and Fly use the same packet/position history: position packet rate,
+ * swing interval spread and hovering or climbing without support below. BadPackets follows
+ * Intave's ProtocolScanner and rejects invalid positions, rotations and pitch values.</p>
  *
- * <p>The Checks dropdown is the allowlist for the whole module; only selected checks run.
- * Self is a separate toggle: turning it on lets the local player's own movement and attacks
- * be checked by the selected Speed, Reach and KillAura checks. Friends on the client's friend
- * list are never flagged.</p>
+ * <p>Every flag raises a per-player, per-check violation level, as NCP does. The Checks
+ * dropdown is the allowlist for the whole module; only selected checks run. Self is a
+ * separate toggle: turning it on lets the local player's own movement and attacks be
+ * checked by the selected Speed, Sprint, NoSlowdown, BadPackets, Reach and KillAura checks.
+ * Friends on the client's friend list are never flagged, and AntiBot's NPCs are always skipped.</p>
  */
-public class HackerDetector extends Module {
+public class Anticheat extends Module {
 
     // NoCheatPlus Magic constants.
     private static final double NCP_WALK_SPEED = 0.221D;
@@ -89,6 +99,7 @@ public class HackerDetector extends Module {
     // NoCheatPlus FightConfig defaults.
     private static final double NCP_REACH = 4.4D;
     private static final double NCP_REACH_MARGIN = 0.15D;
+    private static final double NCP_CREATIVE_REACH = 6.0D;
     /** Vanilla reach is 3.0; the local player's eye trace needs no latency margin. */
     private static final double SELF_REACH = 3.15D;
     private static final int ATTACK_WINDOW_TICKS = 20;
@@ -103,12 +114,37 @@ public class HackerDetector extends Module {
     private static final double MAX_MOVEMENT = 5.0D;
     private static final double MAX_TELEPORT = 5.0D;
     private static final long REPORT_INTERVAL_MS = 1000L;
-    private static final double AIM_RAY_LENGTH = 6.0D;
+    private static final double AIM_RAY_LENGTH = 6.5D;
 
     /** A victim has to be inside this cone around the attacker's server-side look. */
     private static final double REACH_ANGLE_DEGREES = 60.0D;
+    /** Intave's AttackRaytrace: the look ray must meet the hitbox and no solid block. */
+    private static final double HITBOX_MARGIN = 0.25D;
+    private static final double WALL_MARGIN = 0.50D;
+    /** Above this ping the raytrace position is too uncertain to judge. */
+    private static final int HITBOX_MAX_PING = 200;
+    private static final int HITBOX_MAX_PING_DIFF = 150;
+    private static final int HITBOX_STRIKES = 3;
+    private static final int WALL_STRIKES = 3;
+    /** A fast flick makes the client-side rotation ambiguous; skip the raytrace then. */
+    private static final float ROTATION_SNAP_DEGREES = 15.0F;
+    /** NCP Fight NoSwing: the arm animation must be this close to the hurt packet. */
+    private static final int NOSWING_WINDOW_TICKS = 6;
+    private static final int NOSWING_STRIKES = 3;
+    /** Above this ping a late swing and hurt packet cannot be matched reliably. */
+    private static final int NOSWING_MAX_PING = 200;
+    /** Repeated sightings must fall inside this window, or the count starts again. */
+    private static final int STRIKE_WINDOW_TICKS = 60;
     /** Hurt status packets are matched to a swing for this many ticks. */
     private static final int HURT_WINDOW_TICKS = 2;
+    /** NCP SurvivalFly and Intave Physics: sprint while slowed or unfit is not vanilla. */
+    private static final int SPRINT_TICKS = 3;
+    private static final int NOSLOW_TICKS = 3;
+    private static final double SPRINT_MIN_MOVE = 0.12D;
+    private static final double SPRINT_MAX_MOVE = 1.0D;
+    private static final double SPRINT_BACKWARDS_DOT = -0.5D;
+    private static final int BAD_PACKET_STRIKES = 2;
+    private static final double WORLD_BORDER = 3.0E7D;
     /** Two 5-block jumps inside a second are a pattern; one is a lag correction. */
     private static final int TELEPORT_STRIKE_TICKS = 20;
 
@@ -129,30 +165,43 @@ public class HackerDetector extends Module {
     /** A jump lasts about ten ticks; a full second airborne with no drift is not one. */
     private static final int FLY_WINDOW_TICKS = 20;
     private static final double FLY_DRIFT = 0.25D;
+    private static final double FLY_ASCEND = 0.5D;
     private static final double FLY_SUPPORT_DEPTH = 4.0D;
 
     private static final int AUTOCLICK_SWINGS = 25;
     private static final double AUTOCLICK_STDDEV = 0.35D;
     private static final double AUTOCLICK_MEAN_TICKS = 4.0D;
 
+    /** NCP's violation level falls one step after this many quiet ticks. */
+    private static final int VL_DECAY_TICKS = 200;
+
     private static final String CHECK_SPEED = "Speed";
     private static final String CHECK_FLY = "Fly";
     private static final String CHECK_TELEPORT = "Teleport";
     private static final String CHECK_VELOCITY = "Velocity";
     private static final String CHECK_REACH = "Reach";
+    private static final String CHECK_HITBOX = "Hitbox";
+    private static final String CHECK_WALL = "Wall";
     private static final String CHECK_KILL_AURA = "KillAura";
+    private static final String CHECK_NO_SWING = "NoSwing";
+    private static final String CHECK_NO_SLOWDOWN = "NoSlowdown";
+    private static final String CHECK_SPRINT = "Sprint";
+    private static final String CHECK_BAD_PACKETS = "BadPackets";
     private static final String CHECK_TIMER = "Timer";
     private static final String CHECK_AUTO_CLICKER = "AutoClicker";
     private static final String[] CHECKS = {
             CHECK_SPEED, CHECK_FLY, CHECK_TELEPORT, CHECK_VELOCITY, CHECK_REACH,
-            CHECK_KILL_AURA, CHECK_TIMER, CHECK_AUTO_CLICKER
+            CHECK_HITBOX, CHECK_WALL, CHECK_KILL_AURA, CHECK_NO_SWING, CHECK_NO_SLOWDOWN,
+            CHECK_SPRINT, CHECK_BAD_PACKETS, CHECK_TIMER, CHECK_AUTO_CLICKER
     };
 
     /** Selected checks are the allowlist; all are on by default. */
     private final SelectSetting checksSetting = new SelectSetting("Checks", CHECKS).selectAll();
     /** Whether the local player's own movement and attacks are checked too. */
     private final BooleanSetting selfSetting = new BooleanSetting("Self", true);
-
+    /** Chat alerts start at this level; the level still rises below it. */
+    private final SliderSetting alertVlSetting =
+            new SliderSetting("Alert VL", 1.0D, 1.0D, 10.0D, 1.0D);
     private final Minecraft mc = Minecraft.getMinecraft();
     private final Map<Integer, SpeedState> speedStates = new HashMap<>();
     private final Map<Integer, Deque<Integer>> attackTicks = new HashMap<>();
@@ -174,6 +223,15 @@ public class HackerDetector extends Module {
     private final Map<Integer, TimerState> timerStates = new HashMap<>();
     private final Map<Integer, Deque<Integer>> swingTicks = new HashMap<>();
     private final Map<Integer, Float> swingProgress = new HashMap<>();
+    /** Server arm animations: entity id to the tick the swing arrived. */
+    private final Map<Integer, Integer> lastSwingTicks = new HashMap<>();
+    private final Map<Integer, SprintState> sprintStates = new HashMap<>();
+    /** Checks that need a few close sightings before they report, keyed name:check. */
+    private final Map<String, CombatStrike> combatStrikes = new HashMap<>();
+    /** Hurt packets waiting for a late arm swing, keyed attacker/victim pair. */
+    private final Map<Long, Deque<Integer>> pendingNoSwing = new HashMap<>();
+    /** NCP-style violation level and the tick it last rose, keyed name:check. */
+    private final Map<String, Violation> violations = new HashMap<>();
 
     /** Position packets drained this tick, and the gap before they arrived. */
     private final Map<Integer, Integer> packetCounts = new HashMap<>();
@@ -185,16 +243,18 @@ public class HackerDetector extends Module {
     private volatile boolean listening;
     private World world;
 
-    public HackerDetector() {
-        super("HackerDetector", Category.EXPLOITS);
+    public Anticheat() {
+        super("Anticheat", Category.EXPLOITS);
         settings.add(checksSetting);
         settings.add(selfSetting);
+        settings.add(alertVlSetting);
         MinecraftForge.EVENT_BUS.register(this);
         // After the modules that rewrite packets, so the checks see what the server sent.
-        PacketBus.subscribe("HackerDetector", PacketBus.Direction.INBOUND, -100, event -> {
+        PacketBus.subscribe("Anticheat", PacketBus.Direction.INBOUND, -100, event -> {
             if (!listening) return;
             Packet packet = event.packet();
-            if (packet instanceof S12PacketEntityVelocity
+            if (packet instanceof S0BPacketAnimation
+                    || packet instanceof S12PacketEntityVelocity
                     || packet instanceof S19PacketEntityStatus
                     || packet instanceof S15PacketEntityRelMove
                     || packet instanceof S17PacketEntityLookMove
@@ -229,13 +289,18 @@ public class HackerDetector extends Module {
             boolean self = player == mc.thePlayer;
             if (self) {
                 // The local player is still checked for movement, which also exercises
-                // the client's own Speed module. Attacks are checked in onAttack.
-                if (selfSetting.getValue() && checksSetting.isSelected(CHECK_SPEED)) {
-                    checkSpeed(player);
+                // the client's own Speed, Sprint and NoSlowdown modules. Attacks are
+                // checked in onAttack.
+                if (selfSetting.getValue()) {
+                    if (checksSetting.isSelected(CHECK_SPEED)) checkSpeed(player);
+                    if (checksSetting.isSelected(CHECK_SPRINT)) checkSprint(player);
+                    if (checksSetting.isSelected(CHECK_NO_SLOWDOWN)) checkNoSlowdown(player);
+                    if (checksSetting.isSelected(CHECK_BAD_PACKETS)) checkBadPackets(player);
                 }
                 continue;
             }
             if (Friends.isFriend(player)) continue;
+            if (AntiBot.isBot(player)) continue;
 
             if (checksSetting.isSelected(CHECK_SPEED)) checkSpeed(player);
             if (checksSetting.isSelected(CHECK_FLY)) checkFly(player, tick);
@@ -243,7 +308,13 @@ public class HackerDetector extends Module {
             if (checksSetting.isSelected(CHECK_VELOCITY)) checkVelocity(player, tick);
             if (checksSetting.isSelected(CHECK_TIMER)) checkTimer(player, tick);
             if (checksSetting.isSelected(CHECK_AUTO_CLICKER)) checkAutoClicker(player, tick);
+            if (checksSetting.isSelected(CHECK_SPRINT)) checkSprint(player);
+            if (checksSetting.isSelected(CHECK_NO_SLOWDOWN)) checkNoSlowdown(player);
+            if (checksSetting.isSelected(CHECK_BAD_PACKETS)) checkBadPackets(player);
             if (checksSetting.isSelected(CHECK_REACH)
+                    || checksSetting.isSelected(CHECK_HITBOX)
+                    || checksSetting.isSelected(CHECK_WALL)
+                    || checksSetting.isSelected(CHECK_NO_SWING)
                     || checksSetting.isSelected(CHECK_KILL_AURA)) {
                 checkCombat(player, tick);
             }
@@ -263,11 +334,25 @@ public class HackerDetector extends Module {
         timerStates.keySet().retainAll(present);
         swingTicks.keySet().retainAll(present);
         swingProgress.keySet().retainAll(present);
+        lastSwingTicks.keySet().retainAll(present);
+        sprintStates.keySet().retainAll(present);
         lastPacketTicks.keySet().retainAll(present);
+        combatStrikes.entrySet().removeIf(entry ->
+                tick - entry.getValue().lastTick > STRIKE_WINDOW_TICKS);
+        Iterator<Map.Entry<Long, Deque<Integer>>> pendingIterator =
+                pendingNoSwing.entrySet().iterator();
+        while (pendingIterator.hasNext()) {
+            Deque<Integer> hurts = pendingIterator.next().getValue();
+            while (!hurts.isEmpty() && tick - hurts.peekFirst() > NOSWING_WINDOW_TICKS) {
+                hurts.pollFirst();
+            }
+            if (hurts.isEmpty()) pendingIterator.remove();
+        }
         while (!selfAttackTicks.isEmpty()
                 && tick - selfAttackTicks.peekFirst() >= ATTACK_WINDOW_TICKS) {
             selfAttackTicks.pollFirst();
         }
+        decayViolations(tick);
     }
 
     // ---- Packet history --------------------------------------------------
@@ -282,7 +367,12 @@ public class HackerDetector extends Module {
                 // keeps the rest for the next tick.
                 break;
             }
-            if (packet instanceof S19PacketEntityStatus) {
+            if (packet instanceof S0BPacketAnimation) {
+                S0BPacketAnimation animation = (S0BPacketAnimation) packet;
+                if (animation.getAnimationType() == 0) {
+                    lastSwingTicks.put(animation.getEntityID(), tick);
+                }
+            } else if (packet instanceof S19PacketEntityStatus) {
                 S19PacketEntityStatus status = (S19PacketEntityStatus) packet;
                 if (status.getOpCode() == 2) {
                     Entity entity = status.getEntity(mc.theWorld);
@@ -384,7 +474,7 @@ public class HackerDetector extends Module {
     private boolean canCheckMovement(EntityPlayer player) {
         if (player.ticksExisted < 20) return false;
         if (player.isDead || player.getHealth() <= 0.0F || player.isSpectator()) return false;
-        if (player.capabilities.isCreativeMode || player.capabilities.isFlying) return false;
+        if (isCreative(player) || player.capabilities.isFlying) return false;
         if (player.isRiding() || player.isOnLadder()) return false;
         if (player.isInWater() || player.isInLava()) return false;
         if (player.hurtTime > 0) return false;
@@ -428,7 +518,7 @@ public class HackerDetector extends Module {
     // ---- Other players ---------------------------------------------------
 
     private void checkTeleport(EntityPlayer player, int tick) {
-        if (player.ticksExisted < 20 || player.capabilities.isCreativeMode) return;
+        if (player.ticksExisted < 20 || isCreative(player) || player.isSpectator()) return;
         if (player.isRiding() || player.isDead || player.getHealth() <= 0.0F) return;
         // Explosions and knockback launches are not teleports, and a position burst
         // from a lagging client is not one either.
@@ -486,7 +576,9 @@ public class HackerDetector extends Module {
     private boolean canCheckVelocity(EntityPlayer player) {
         if (player.ticksExisted < 20) return false;
         if (player.isDead || player.getHealth() <= 0.0F || player.isSpectator()) return false;
+        if (isCreative(player)) return false;
         if (player.isInWater() || player.isInLava() || player.isOnLadder()) return false;
+        if (!reliableMovement(player)) return false;
         return !player.isRiding();
     }
 
@@ -499,11 +591,13 @@ public class HackerDetector extends Module {
 
     private void checkFly(EntityPlayer player, int tick) {
         int id = player.getEntityId();
-        if (player.ticksExisted < 20 || player.capabilities.isCreativeMode
+        if (player.ticksExisted < 20 || isCreative(player)
                 || player.capabilities.isFlying || player.isSpectator()
                 || player.isDead || player.getHealth() <= 0.0F
                 || player.onGround || player.isInWater() || player.isInLava()
-                || player.isOnLadder() || player.isRiding() || player.hurtTime > 0) {
+                || player.isOnLadder() || player.isRiding() || player.hurtTime > 0
+                || !reliableMovement(player)
+                || Math.abs(player.posY - player.lastTickPosY) > MAX_TELEPORT) {
             flyStates.remove(id);
             return;
         }
@@ -516,11 +610,14 @@ public class HackerDetector extends Module {
         if (tick - state.startTick < FLY_WINDOW_TICKS) return;
 
         boolean noSupport = !hasSupportBelow(player);
-        double drift = Math.abs(player.posY - state.startY);
+        double rise = player.posY - state.startY;
+        double drift = Math.abs(rise);
         state.startTick = tick;
         state.startY = player.posY;
         if (noSupport && drift < FLY_DRIFT) {
             report(player, "Fly", "hover");
+        } else if (noSupport && rise > FLY_ASCEND && !player.isPotionActive(Potion.jump)) {
+            report(player, "Fly", String.format(Locale.ROOT, "ascend %.1f", rise));
         }
     }
 
@@ -529,6 +626,138 @@ public class HackerDetector extends Module {
         AxisAlignedBB below = new AxisAlignedBB(box.minX + 0.1D, box.minY - FLY_SUPPORT_DEPTH,
                 box.minZ + 0.1D, box.maxX - 0.1D, box.minY - 0.1D, box.maxZ - 0.1D);
         return !mc.theWorld.getCollidingBoundingBoxes(player, below).isEmpty();
+    }
+
+    /**
+     * NCP SurvivalFly's sprint checks: a vanilla client cannot keep sprinting while
+     * sneaking, blind or moving backwards. Intave's Physics check enforces the same
+     * rule as part of its movement simulation.
+     */
+    private void checkSprint(EntityPlayer player) {
+        int id = player.getEntityId();
+        SprintState state = sprintStates.get(id);
+        if (state == null) {
+            state = new SprintState();
+            sprintStates.put(id, state);
+        }
+        if (!canCheckSprint(player) || !player.isSprinting()) {
+            state.reset();
+            return;
+        }
+
+        if (player.isSneaking()) {
+            if (++state.sneakTicks >= SPRINT_TICKS) {
+                report(player, CHECK_SPRINT, "sneak");
+                state.sneakTicks = 0;
+            }
+        } else {
+            state.sneakTicks = 0;
+        }
+
+        if (player.isPotionActive(Potion.blindness)) {
+            if (++state.blindTicks >= SPRINT_TICKS) {
+                report(player, CHECK_SPRINT, "blind");
+                state.blindTicks = 0;
+            }
+        } else {
+            state.blindTicks = 0;
+        }
+
+        if (movingBackwards(player)) {
+            if (++state.backTicks >= SPRINT_TICKS) {
+                report(player, CHECK_SPRINT, "backwards");
+                state.backTicks = 0;
+            }
+        } else {
+            state.backTicks = 0;
+        }
+    }
+
+    /**
+     * NCP's SurvivalFly no-slowdown mode and Intave's Physics item-use rule: a player
+     * who keeps sprinting while eating, drinking, drawing or blocking ignores the
+     * slowdown the server expects.
+     */
+    private void checkNoSlowdown(EntityPlayer player) {
+        int id = player.getEntityId();
+        SprintState state = sprintStates.get(id);
+        if (state == null) {
+            state = new SprintState();
+            sprintStates.put(id, state);
+        }
+        if (!canCheckSprint(player) || !player.isSprinting()
+                || (!usingItem(player) && !player.isBlocking())) {
+            state.useTicks = 0;
+            return;
+        }
+        if (++state.useTicks >= NOSLOW_TICKS) {
+            report(player, CHECK_NO_SLOWDOWN, "using item");
+            state.useTicks = 0;
+        }
+    }
+
+    private boolean canCheckSprint(EntityPlayer player) {
+        if (player.ticksExisted < 20) return false;
+        if (player.isDead || player.getHealth() <= 0.0F || player.isSpectator()) return false;
+        if (player.capabilities.isFlying) return false;
+        if (player.isRiding() || player.isOnLadder()) return false;
+        if (player.isInWater() || player.isInLava()) return false;
+        if (!reliableMovement(player)) return false;
+        return player.hurtTime <= 0;
+    }
+
+    /** True when the horizontal move points more than 120 degrees away from the look. */
+    private static boolean movingBackwards(EntityPlayer player) {
+        double dx = player.posX - player.lastTickPosX;
+        double dz = player.posZ - player.lastTickPosZ;
+        double length = Math.hypot(dx, dz);
+        if (length < SPRINT_MIN_MOVE || length > SPRINT_MAX_MOVE) return false;
+        double yaw = Math.toRadians(player.rotationYaw);
+        double dot = (dx * -Math.sin(yaw) + dz * Math.cos(yaw)) / length;
+        return dot < SPRINT_BACKWARDS_DOT;
+    }
+
+    /** Intave ProtocolScanner: positions and rotations must stay inside the protocol. */
+    private void checkBadPackets(EntityPlayer player) {
+        if (player.ticksExisted < 5 || player.isDead || player.isSpectator()) return;
+        String detail = null;
+        if (!isFinite(player.posX) || !isFinite(player.posY) || !isFinite(player.posZ)
+                || Math.abs(player.posX) > WORLD_BORDER
+                || Math.abs(player.posZ) > WORLD_BORDER) {
+            detail = "position";
+        } else if (!isFinite(player.rotationYaw) || !isFinite(player.rotationPitch)) {
+            detail = "rotation";
+        } else if (player.rotationPitch < -90.001F || player.rotationPitch > 90.001F) {
+            detail = "pitch";
+        }
+        if (detail == null) {
+            clearStrike(player, CHECK_BAD_PACKETS);
+        } else {
+            strike(player, CHECK_BAD_PACKETS, detail, BAD_PACKET_STRIKES);
+        }
+    }
+
+    /** The tab list carries the real game mode; capabilities only know the local player. */
+    private boolean isCreative(EntityPlayer player) {
+        if (player.capabilities.isCreativeMode) return true;
+        if (mc.getNetHandler() == null) return false;
+        NetworkPlayerInfo info = mc.getNetHandler().getPlayerInfo(player.getUniqueID());
+        return info != null && info.getGameType() == WorldSettings.GameType.CREATIVE;
+    }
+
+    /** The server-reported ping; 0 when the player has no tab-list entry. */
+    private int ping(EntityPlayer player) {
+        if (mc.getNetHandler() == null) return 0;
+        NetworkPlayerInfo info = mc.getNetHandler().getPlayerInfo(player.getUniqueID());
+        return info == null ? 0 : info.getResponseTime();
+    }
+
+    private static boolean isFinite(double value) {
+        return !Double.isNaN(value) && !Double.isInfinite(value);
+    }
+
+    private static boolean isFinite(float value) {
+        return !Float.isNaN(value) && !Float.isInfinite(value);
     }
 
     private void checkTimer(EntityPlayer player, int tick) {
@@ -605,14 +834,29 @@ public class HackerDetector extends Module {
     }
 
     /**
-     * Attributes hurt status packets to a nearby swinging player and runs the NCP reach
-     * and attack-frequency checks. A pair is read once per hurt packet, so a hit that
-     * stays in the hurt window for two ticks is not counted twice.
+     * Attributes hurt status packets to a nearby swinging player and runs the NCP reach,
+     * Intave hitbox/wall and attack-frequency checks. A pair is read once per hurt packet,
+     * so a hit that stays in the hurt window for two ticks is not counted twice.
      */
     private void checkCombat(EntityPlayer player, int tick) {
-        if (player.swingProgress <= 0.0F) return;
+        if (player.ticksExisted < 20 || player.isSpectator()
+                || player.isDead || player.getHealth() <= 0.0F) return;
+        if (!isFinite(player.rotationYaw) || !isFinite(player.rotationPitch)) return;
+        resolvePendingNoSwing(player, tick);
+        boolean swung = player.swingProgress > 0.0F || hasRecentSwing(player, tick);
+        if (!swung && !checksSetting.isSelected(CHECK_NO_SWING)) return;
+        if (hurtTicks.isEmpty()) return;
         List<EntityLivingBase> victims = freshVictims(player, tick);
         if (victims.isEmpty()) return;
+
+        boolean rayChecks = checksSetting.isSelected(CHECK_HITBOX)
+                || checksSetting.isSelected(CHECK_WALL);
+        EntityLivingBase rayVictim = rayChecks ? selectRayVictim(player, victims) : null;
+        if (rayChecks && rayVictim == null) {
+            clearStrike(player, CHECK_HITBOX);
+            clearStrike(player, CHECK_WALL);
+        }
+        double limit = isCreative(player) ? NCP_CREATIVE_REACH : NCP_REACH;
 
         int id = player.getEntityId();
         boolean newAttack = false;
@@ -622,13 +866,54 @@ public class HackerDetector extends Module {
             long pair = combatPair(id, victimId);
             Integer processed = lastCombatTicks.get(pair);
             if (processed != null && processed >= hurtTick) continue;
+
+            double distance = ncpReach(player, victim);
+            if (!swung) {
+                // A hurt packet can belong to another nearby fighter. Only call it a
+                // missing swing when no other player close to the victim has swung.
+                if (hasOtherSwingingAttacker(player, victim, tick)) {
+                    lastCombatTicks.put(pair, hurtTick);
+                    clearStrike(player, CHECK_NO_SWING);
+                    pendingNoSwing.remove(pair);
+                    continue;
+                }
+                if (checksSetting.isSelected(CHECK_NO_SWING)
+                        && distance <= limit + NCP_REACH_MARGIN
+                        && ping(player) <= NOSWING_MAX_PING
+                        && (!(victim instanceof EntityPlayer)
+                        || ping((EntityPlayer) victim) <= NOSWING_MAX_PING)) {
+                    // The server sends the hurt status before the arm animation, so do
+                    // not judge this hit until the swing window has passed.
+                    addPendingNoSwing(pair, hurtTick);
+                } else {
+                    clearStrike(player, CHECK_NO_SWING);
+                }
+            } else {
+                clearStrike(player, CHECK_NO_SWING);
+                pendingNoSwing.remove(pair);
+            }
+
             lastCombatTicks.put(pair, hurtTick);
             newAttack = true;
 
-            if (checksSetting.isSelected(CHECK_REACH)) {
-                double distance = ncpReach(player, victim);
-                if (distance > NCP_REACH + NCP_REACH_MARGIN) {
-                    report(player, "Reach", String.format(Locale.ROOT, "%.2f", distance));
+            if (checksSetting.isSelected(CHECK_REACH)
+                    && distance > limit + NCP_REACH_MARGIN) {
+                report(player, CHECK_REACH, String.format(Locale.ROOT, "%.2f", distance));
+            }
+
+            // A hurt packet from a sweep or a projectile can belong to a victim off the
+            // aim ray. Only the best victim on the ray is judged, so one attack makes at
+            // most one raytrace sighting.
+            if (swung && rayChecks && victim == rayVictim) {
+                boolean reliable = reliableMovement(player)
+                        && (!(victim instanceof EntityPlayer)
+                        || reliableMovement((EntityPlayer) victim))
+                        && combatLatency(player, victim);
+                if (distance <= limit + NCP_REACH_MARGIN && reliable) {
+                    checkHitbox(player, victim);
+                } else {
+                    clearStrike(player, CHECK_HITBOX);
+                    clearStrike(player, CHECK_WALL);
                 }
             }
         }
@@ -637,7 +922,7 @@ public class HackerDetector extends Module {
         if (victims.size() > 1) {
             Integer lastMulti = multiAttackTicks.put(id, tick);
             if (lastMulti != null && tick - lastMulti <= ATTACK_WINDOW_TICKS) {
-                report(player, "KillAura", victims.size() + " targets");
+                report(player, CHECK_KILL_AURA, victims.size() + " targets");
             }
         }
 
@@ -655,7 +940,7 @@ public class HackerDetector extends Module {
         }
         attacks.addLast(tick);
         if (attacks.size() > ATTACK_LIMIT) {
-            report(player, "KillAura", attacks.size() + " hits/20t");
+            report(player, CHECK_KILL_AURA, attacks.size() + " hits/20t");
         }
     }
 
@@ -667,14 +952,17 @@ public class HackerDetector extends Module {
     /** Every entity that was hurt recently and is inside the attacker's view cone. */
     private List<EntityLivingBase> freshVictims(EntityPlayer player, int tick) {
         List<EntityLivingBase> victims = new ArrayList<>();
+        if (hurtTicks.isEmpty()) return victims;
         Vec3 look = lookVector(player.rotationYaw, player.rotationPitch);
         double cosLimit = Math.cos(Math.toRadians(REACH_ANGLE_DEGREES));
         double eyeY = player.posY + player.getEyeHeight();
-        for (Entity entity : mc.theWorld.loadedEntityList) {
+        // Only recently hurt entities can matter; scanning the whole loaded list once
+        // per player would make the NoSwing pass expensive on crowded servers.
+        for (Map.Entry<Integer, Integer> entry : hurtTicks.entrySet()) {
+            if (tick - entry.getValue() > HURT_WINDOW_TICKS) continue;
+            Entity entity = mc.theWorld.getEntityByID(entry.getKey());
             if (!(entity instanceof EntityLivingBase) || entity == player) continue;
             EntityLivingBase living = (EntityLivingBase) entity;
-            Integer hurtTick = hurtTicks.get(living.getEntityId());
-            if (hurtTick == null || tick - hurtTick > HURT_WINDOW_TICKS) continue;
             if (living.getHealth() <= 0.0F) continue;
             if (player.getDistanceToEntity(living) > 6.0D) continue;
 
@@ -691,6 +979,209 @@ public class HackerDetector extends Module {
             victims.add(living);
         }
         return victims;
+    }
+
+    /** True when the server sent an arm animation or the swing is still in progress. */
+    private boolean hasRecentSwing(EntityPlayer player, int tick) {
+        if (player.swingProgress > 0.0F) return true;
+        Integer swing = lastSwingTicks.get(player.getEntityId());
+        return swing != null && tick - swing <= NOSWING_WINDOW_TICKS;
+    }
+
+    /**
+     * Decides a deferred NoSwing sighting after the swing window. A lagging server pair
+     * can deliver the hurt status several ticks before the arm animation; judging on the
+     * hurt tick alone would flag the real swing that is still on the way.
+     */
+    private void addPendingNoSwing(long pair, int hurtTick) {
+        Deque<Integer> hurts = pendingNoSwing.get(pair);
+        if (hurts == null) {
+            hurts = new ArrayDeque<>();
+            pendingNoSwing.put(pair, hurts);
+        }
+        hurts.addLast(hurtTick);
+    }
+
+    private void resolvePendingNoSwing(EntityPlayer player, int tick) {
+        if (!checksSetting.isSelected(CHECK_NO_SWING)) {
+            pendingNoSwing.clear();
+            return;
+        }
+        int id = player.getEntityId();
+        Iterator<Map.Entry<Long, Deque<Integer>>> iterator =
+                pendingNoSwing.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<Long, Deque<Integer>> entry = iterator.next();
+            if ((int) (entry.getKey() >> 32) != id) continue;
+
+            Deque<Integer> hurts = entry.getValue();
+            while (!hurts.isEmpty()) {
+                int hurtTick = hurts.peekFirst();
+                int age = tick - hurtTick;
+                if (age < NOSWING_WINDOW_TICKS) break;
+                hurts.pollFirst();
+                // A skipped client tick makes the animation order unclear; do not judge it.
+                if (age > NOSWING_WINDOW_TICKS) continue;
+
+                Integer swing = lastSwingTicks.get(id);
+                boolean answered = swing != null && swing >= hurtTick
+                        && swing - hurtTick <= NOSWING_WINDOW_TICKS;
+                if (!answered) {
+                    strike(player, CHECK_NO_SWING, "no arm swing", NOSWING_STRIKES);
+                }
+            }
+            if (hurts.isEmpty()) iterator.remove();
+        }
+    }
+
+    /** Both players' reported latency must be close enough for a raytrace to mean anything. */
+    private boolean combatLatency(EntityPlayer attacker, EntityLivingBase victim) {
+        int attackerPing = ping(attacker);
+        if (attackerPing > HITBOX_MAX_PING) return false;
+        if (!(victim instanceof EntityPlayer)) return true;
+        int victimPing = ping((EntityPlayer) victim);
+        return victimPing <= HITBOX_MAX_PING
+                && Math.abs(attackerPing - victimPing) <= HITBOX_MAX_PING_DIFF;
+    }
+
+    /**
+     * Picks the hurt victim the attacker's eye ray is actually on. A sweep hit damages
+     * entities beside the target, and those boxes are off the ray; checking every hurt
+     * victim would flag the sweep as a hitbox miss. When the ray misses all of them, the
+     * closest victim is used so a silent-aim hit still counts once.
+     */
+    private EntityLivingBase selectRayVictim(EntityPlayer attacker,
+                                             List<EntityLivingBase> victims) {
+        double limit = isCreative(attacker) ? NCP_CREATIVE_REACH : NCP_REACH;
+        Vec3 eyes = attacker.getPositionEyes(1.0F);
+        EntityLivingBase best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (EntityLivingBase victim : victims) {
+            if (ncpReach(attacker, victim) > limit + NCP_REACH_MARGIN) continue;
+            MovingObjectPosition hit = hitboxIntercept(attacker, victim);
+            double distance = hit == null ? Double.MAX_VALUE : hit.hitVec.distanceTo(eyes);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = victim;
+            }
+        }
+        if (best != null) return best;
+
+        bestDistance = Double.MAX_VALUE;
+        for (EntityLivingBase victim : victims) {
+            double distance = ncpReach(attacker, victim);
+            if (distance <= limit + NCP_REACH_MARGIN && distance < bestDistance) {
+                bestDistance = distance;
+                best = victim;
+            }
+        }
+        return best;
+    }
+
+    /** Whether a different nearby player can explain the victim's hurt packet. */
+    private boolean hasOtherSwingingAttacker(EntityPlayer attacker, EntityLivingBase victim,
+                                             int tick) {
+        for (EntityPlayer other : mc.theWorld.playerEntities) {
+            if (other == null || other == attacker || other == victim) continue;
+            if (AntiBot.isBot(other)) continue;
+            if (other.getDistanceToEntity(victim) > NCP_REACH + 0.5D) continue;
+            if (other.swingProgress > 0.0F || hasRecentSwing(other, tick)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Intave's AttackRaytrace: run the attacker's own eye ray against the target hitbox.
+     * The current and previous tick boxes are both tried, and a small margin covers the
+     * position difference a lagging connection can produce.
+     */
+    private void checkHitbox(EntityPlayer attacker, EntityLivingBase victim) {
+        float yawDelta = Math.abs(MathHelper.wrapAngleTo180_float(
+                attacker.rotationYaw - attacker.prevRotationYaw));
+        float pitchDelta = Math.abs(attacker.rotationPitch - attacker.prevRotationPitch);
+        if (yawDelta > ROTATION_SNAP_DEGREES || pitchDelta > ROTATION_SNAP_DEGREES) {
+            clearStrike(attacker, CHECK_HITBOX);
+            clearStrike(attacker, CHECK_WALL);
+            return;
+        }
+
+        MovingObjectPosition hit = hitboxIntercept(attacker, victim);
+        if (hit == null) {
+            if (checksSetting.isSelected(CHECK_HITBOX)) {
+                strike(attacker, CHECK_HITBOX, "ray miss", HITBOX_STRIKES);
+            }
+            clearStrike(attacker, CHECK_WALL);
+            return;
+        }
+        clearStrike(attacker, CHECK_HITBOX);
+        if (!checksSetting.isSelected(CHECK_WALL)) return;
+
+        if (wallBetween(attacker, hit)) {
+            strike(attacker, CHECK_WALL, "through wall", WALL_STRIKES);
+        } else {
+            clearStrike(attacker, CHECK_WALL);
+        }
+    }
+
+    private MovingObjectPosition hitboxIntercept(EntityPlayer attacker, EntityLivingBase victim) {
+        Vec3 eyes = attacker.getPositionEyes(1.0F);
+        Vec3 look = lookVector(attacker.rotationYaw, attacker.rotationPitch);
+        Vec3 end = eyes.addVector(look.xCoord * AIM_RAY_LENGTH, look.yCoord * AIM_RAY_LENGTH,
+                look.zCoord * AIM_RAY_LENGTH);
+
+        AxisAlignedBB raw = victim.getEntityBoundingBox();
+        AxisAlignedBB box = new AxisAlignedBB(raw.minX - HITBOX_MARGIN, raw.minY - HITBOX_MARGIN,
+                raw.minZ - HITBOX_MARGIN, raw.maxX + HITBOX_MARGIN, raw.maxY + HITBOX_MARGIN,
+                raw.maxZ + HITBOX_MARGIN);
+        double dx = victim.lastTickPosX - victim.posX;
+        double dy = victim.lastTickPosY - victim.posY;
+        double dz = victim.lastTickPosZ - victim.posZ;
+        AxisAlignedBB previous = new AxisAlignedBB(box.minX + dx, box.minY + dy,
+                box.minZ + dz, box.maxX + dx, box.maxY + dy, box.maxZ + dz);
+
+        MovingObjectPosition current = box.calculateIntercept(eyes, end);
+        MovingObjectPosition last = previous.calculateIntercept(eyes, end);
+        if (current == null) return last;
+        if (last == null) return current;
+        return current.hitVec.distanceTo(eyes) <= last.hitVec.distanceTo(eyes)
+                ? current : last;
+    }
+
+    /** Intave's AttackRaytrace line-of-sight part: a solid block before the hit is a wall. */
+    private boolean wallBetween(EntityPlayer attacker, MovingObjectPosition hit) {
+        Vec3 eyes = attacker.getPositionEyes(1.0F);
+        Vec3 look = lookVector(attacker.rotationYaw, attacker.rotationPitch);
+        Vec3 end = eyes.addVector(look.xCoord * AIM_RAY_LENGTH, look.yCoord * AIM_RAY_LENGTH,
+                look.zCoord * AIM_RAY_LENGTH);
+        MovingObjectPosition block = mc.theWorld.rayTraceBlocks(eyes, end, false, true, false);
+        if (block == null || block.hitVec == null) return false;
+        // A block at the eyes is the attacker's own cover or a lag clip, not a wall hit.
+        if (block.hitVec.distanceTo(eyes) < 0.5D) return false;
+        if (!mc.theWorld.getBlockState(block.getBlockPos()).getBlock().isOpaqueCube()) {
+            return false;
+        }
+        return block.hitVec.distanceTo(eyes) < hit.hitVec.distanceTo(eyes) - WALL_MARGIN;
+    }
+
+    /** A check that needs a few close sightings before it reports, to ride out bad packets. */
+    private void strike(EntityPlayer player, String check, String detail, int required) {
+        String key = player.getName() + ":" + check;
+        int tick = mc.thePlayer == null ? 0 : mc.thePlayer.ticksExisted;
+        CombatStrike state = combatStrikes.get(key);
+        if (state == null || tick - state.lastTick > STRIKE_WINDOW_TICKS) {
+            state = new CombatStrike();
+        }
+        state.count++;
+        state.lastTick = tick;
+        if (state.count >= required) {
+            report(player, check, detail);
+            state.count = 0;
+        }
+        combatStrikes.put(key, state);
+    }
+
+    private void clearStrike(EntityPlayer player, String check) {
+        combatStrikes.remove(player.getName() + ":" + check);
     }
 
     /** NCP's distance: from the attacker's eyes to the target's centre on the eye's height. */
@@ -741,7 +1232,8 @@ public class HackerDetector extends Module {
 
         if (checksSetting.isSelected(CHECK_REACH)) {
             double distance = eyeToBox(player, target);
-            if (distance > SELF_REACH) {
+            double limit = isCreative(player) ? NCP_CREATIVE_REACH : SELF_REACH;
+            if (distance > limit) {
                 report(player, "Reach", String.format(Locale.ROOT, "%.2f", distance));
             }
         }
@@ -782,16 +1274,39 @@ public class HackerDetector extends Module {
 
     private void report(EntityPlayer player, String check, String detail) {
         String name = player.getName();
-        long now = System.currentTimeMillis();
         String key = name + ":" + check;
+        Violation violation = violations.get(key);
+        if (violation == null) {
+            violation = new Violation();
+            violations.put(key, violation);
+        }
+        violation.level++;
+        // Remote players have their own age counter; the decay runs on the local tick.
+        violation.lastTick = mc.thePlayer == null ? 0 : mc.thePlayer.ticksExisted;
+        if (violation.level < (int) alertVlSetting.getValue()) return;
+
+        long now = System.currentTimeMillis();
         Long last = lastReport.get(key);
         if (last != null && now - last < REPORT_INTERVAL_MS) return;
         lastReport.put(key, now);
 
         String who = player == mc.thePlayer ? "You" : name;
         String suffix = detail == null || detail.isEmpty() ? "" : " \u00a78(" + detail + ")";
-        CommandManager.sendMessage("\u00a77[\u00a7fHackerDetector\u00a77] \u00a7c" + who
-                + "\u00a77 failed \u00a7c" + check + "\u00a77 check" + suffix);
+        CommandManager.sendMessage("\u00a77[\u00a7fAnticheat\u00a77] \u00a7c" + who
+                + "\u00a77 failed \u00a7c" + check + "\u00a77 check \u00a78[VL "
+                + violation.level + "]" + suffix);
+    }
+
+    /** NCP's violation level fades after a quiet period; one step per decay window. */
+    private void decayViolations(int tick) {
+        Iterator<Map.Entry<String, Violation>> iterator = violations.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Violation violation = iterator.next().getValue();
+            if (tick - violation.lastTick < VL_DECAY_TICKS) continue;
+            violation.level--;
+            violation.lastTick = tick;
+            if (violation.level <= 0) iterator.remove();
+        }
     }
 
     private void resetState() {
@@ -810,6 +1325,12 @@ public class HackerDetector extends Module {
         timerStates.clear();
         swingTicks.clear();
         swingProgress.clear();
+        lastSwingTicks.clear();
+        sprintStates.clear();
+        combatStrikes.clear();
+        pendingNoSwing.clear();
+        violations.clear();
+        lastReport.clear();
         packetCounts.clear();
         packetGaps.clear();
         lastPacketTicks.clear();
@@ -885,5 +1406,29 @@ public class HackerDetector extends Module {
         private TimerState(int startTick) {
             this.startTick = startTick;
         }
+    }
+
+    private static final class SprintState {
+        private int sneakTicks;
+        private int useTicks;
+        private int blindTicks;
+        private int backTicks;
+
+        private void reset() {
+            sneakTicks = 0;
+            useTicks = 0;
+            blindTicks = 0;
+            backTicks = 0;
+        }
+    }
+
+    private static final class CombatStrike {
+        private int count;
+        private int lastTick;
+    }
+
+    private static final class Violation {
+        private int level;
+        private int lastTick;
     }
 }

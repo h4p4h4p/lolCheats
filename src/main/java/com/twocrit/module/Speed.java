@@ -102,12 +102,6 @@ public class Speed extends Module {
 
     private final Minecraft mc = Minecraft.getMinecraft();
     private static Speed instance;
-    /**
-     * TargetStrafe's unit world direction for the NCP hop, set before this handler runs and
-     * cleared at the end of the tick. NaN means the hop follows the held keys as usual.
-     */
-    private static double ncpOrbitX = Double.NaN;
-    private static double ncpOrbitZ;
     private int ncpPlayerId = -1;
     private int speedAirTicks;
     private int intaveAirTicks;
@@ -221,37 +215,6 @@ public class Speed extends Module {
     /** Scaffold asks this before it overwrites the walk with its own tower movement. */
     public static boolean isActive() {
         return instance != null && instance.isEnabled();
-    }
-
-    /** True when the NCP mode will write this tick's motion, so an orbit can direct it. */
-    public static boolean isNcpActive() {
-        return instance != null && instance.isEnabled() && instance.ncp();
-    }
-
-    /**
-     * Hands the NCP hop a world direction to walk along instead of the held keys. TargetStrafe
-     * sets this from a HIGH player-tick handler, before the NCP handler below runs.
-     */
-    public static void setNcpOrbitDirection(double x, double z) {
-        double length = Math.sqrt(x * x + z * z);
-        if (length < 1.0E-4D) {
-            // A zero direction is a deliberate hold (the planner found no safe step), not
-            // "no intent"; that distinction is what keeps the hop from using the keys.
-            ncpOrbitX = 0.0D;
-            ncpOrbitZ = 0.0D;
-            return;
-        }
-        ncpOrbitX = x / length;
-        ncpOrbitZ = z / length;
-    }
-
-    public static void clearNcpOrbitDirection() {
-        ncpOrbitX = Double.NaN;
-        ncpOrbitZ = 0.0D;
-    }
-
-    private static boolean hasNcpOrbitDirection() {
-        return !Double.isNaN(ncpOrbitX);
     }
 
     /**
@@ -583,8 +546,8 @@ public class Speed extends Module {
      * folded the input into the motion and before the move. Forge 1.8.9 has no such event, so
      * the motion is written here, before the player update, and the input layer below keeps
      * vanilla from adding its own acceleration on top. The result is the same final motion,
-     * with one caveat: the direction comes from the held keys, or from TargetStrafe's orbit
-     * intent when one is set, rather than from the copy vanilla has just computed.</p>
+     * with one caveat: the direction comes from the held keys rather than from the copy
+     * vanilla has just computed.</p>
      */
     private void tickNcp(EntityPlayerSP player) {
         updateNcpState(player);
@@ -602,11 +565,10 @@ public class Speed extends Module {
         if (!ncpMoving()) {
             resetNcp();
             if (player.motionX != 0.0D || player.motionZ != 0.0D) {
-                // A zero orbit intent is a deliberate hold at an edge; do not keep the old
-                // motion even over void, which is the one case the plain reset preserves it.
-                double multiplier = 0.0D;
-                if (!hasNcpOrbitDirection() && isOverVoid(player)) multiplier = 1.0D;
-                else if (!hasNcpOrbitDirection() && hasSupportAhead(player)) ncpJumped = true;
+                // Keep the old motion over void, but stop at an edge with support ahead.
+                boolean overVoid = isOverVoid(player);
+                double multiplier = overVoid ? 1.0D : 0.0D;
+                if (!overVoid && hasSupportAhead(player)) ncpJumped = true;
                 player.motionX *= multiplier;
                 player.motionZ *= multiplier;
             }
@@ -750,13 +712,6 @@ public class Speed extends Module {
 
     /** Its strafe: absolute motion from the held keys, along the rotation NCP will see. */
     private void ncpStrafe(EntityPlayer player, double speed) {
-        if (hasNcpOrbitDirection()) {
-            // The orbit already is a unit world vector, so no key/yaw reconstruction is
-            // needed; the hop keeps its speed and turns with the circle.
-            player.motionX = ncpOrbitX * speed;
-            player.motionZ = ncpOrbitZ * speed;
-            return;
-        }
         float forward = ncpForward();
         float strafe = ncpStrafeInput();
         if (forward == 0.0F && strafe == 0.0F) {
@@ -777,12 +732,6 @@ public class Speed extends Module {
     }
 
     private boolean ncpMoving() {
-        // An orbit intent replaces the keys entirely. A non-zero direction counts as
-        // movement even without keys (TargetStrafe's Only while Moving can be off); a zero
-        // direction is the planner's hold, so even held keys must not move the hop.
-        if (hasNcpOrbitDirection()) {
-            return ncpOrbitX != 0.0D || ncpOrbitZ != 0.0D;
-        }
         return ncpForward() != 0.0F || ncpStrafeInput() != 0.0F;
     }
 
@@ -809,7 +758,6 @@ public class Speed extends Module {
     public void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         uninstallNcpInput();
-        clearNcpOrbitDirection();
         // The zeroed layer left EntityPlayerSP's own fields at zero for this tick. Put the
         // real keys back so modules reading them at the next tick's start see the movement.
         EntityPlayerSP player = mc.thePlayer;

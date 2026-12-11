@@ -84,9 +84,16 @@ public class LeftClicker extends Module {
             return;
         }
 
+        // Bank this tick's credit before any gate can hold the click, so a held click costs
+        // one tick of delay instead of an extra full interval.
+        bankClicks();
+
         if (mc.thePlayer.isUsingItem()) {
             return;
         }
+        // Do not put a C02 in the same tick as AutoBlock's C08 or C07. Grim PacketOrderI
+        // reports that use/release and attack order.
+        if (!AutoBlock.canKillAuraAttack()) return;
 
         if (now - pressTime < (long) delaySetting.getValue()) return;
 
@@ -136,19 +143,24 @@ public class LeftClicker extends Module {
     /**
      * Built-in tick spreader. A fraction of a click is banked every tick from the CPS setting, so
      * attacks are paced across ticks instead of being rolled as a burst-prone chance. A tick
-     * releases no more than its allowance, and leftover credit is capped at that allowance so a
-     * stall cannot turn into a burst when the game resumes.
+     * releases no more than its allowance, and leftover credit is capped one click above it so a
+     * stall cannot turn into a longer burst when the game resumes.
      */
-    private boolean clickDue() {
+    private void bankClicks() {
         // The CPS range replaces the old Jitter percentage: every tick banks a fraction of a
         // click drawn from the range, so the pacing varies without a burst-prone chance roll.
         double cps = cpsSetting.random();
-        if (cps <= 0.0) return false;
+        if (cps <= 0.0) return;
 
-        clickBudget += cps / CPS_PER_TICK;
+        // One click of extra credit, like the aura's bank, so a gate that holds a click costs
+        // one tick instead of a whole interval.
+        clickBudget = Math.min(clickBudget + cps / CPS_PER_TICK, maxClicksPerTick() + 1.0D);
+    }
+
+    /** True while a whole click is banked; spends it. */
+    private boolean clickDue() {
         if (clickBudget < 1.0) return false;
-
-        clickBudget = Math.min(clickBudget - 1.0, maxClicksPerTick());
+        clickBudget -= 1.0;
         return true;
     }
 

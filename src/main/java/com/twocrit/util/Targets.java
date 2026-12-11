@@ -17,7 +17,7 @@ import java.util.List;
 /**
  * The one entity filter shared by every combat module.
  *
- * <p>KillAura, AimAssist, BowAimbot, FastBow, AutoBlock and Backtrack used to each keep their
+ * <p>KillAura, AimAssist, AutoBlock and Backtrack used to each keep their
  * own Players/Passive/Hostile/Invisibles rows. Two modules could disagree about mobs, and a
  * change had to be made in every module. The filters live here now and the ClickGUI shows them
  * in its Targets section. Friends, AntiBot players and dead or spectator players are always

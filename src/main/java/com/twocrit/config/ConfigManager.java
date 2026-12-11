@@ -13,6 +13,7 @@ import com.twocrit.module.scaffold.ScaffoldSettings;
 import com.twocrit.settings.Setting;
 import com.twocrit.util.Targets;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.ScaledResolution;
 
 import java.io.File;
 import java.io.IOException;
@@ -92,11 +93,6 @@ public class ConfigManager {
     private static void saveHud(List<String> lines, HudManager hud) {
         lines.add("Hud.watermark.x=" + hud.getWatermark().getStoredX());
         lines.add("Hud.watermark.y=" + hud.getWatermark().getStoredY());
-        if (hud.getModuleList().hasStoredPosition()) {
-            // The list is anchored by its right edge so the corner stays where it was placed.
-            lines.add("Hud.moduleList.right=" + hud.getModuleList().getStoredRightEdge());
-            lines.add("Hud.moduleList.y=" + hud.getModuleList().getStoredY());
-        }
         if (hud.getHotkeys().hasStoredPosition()) {
             lines.add("Hud.keybinds.x=" + hud.getHotkeys().getStoredX());
             lines.add("Hud.keybinds.y=" + hud.getHotkeys().getStoredY());
@@ -141,16 +137,6 @@ public class ConfigManager {
     private static void loadHud(Map<String, String> values, HudManager hud) {
         hud.getWatermark().setX(intValue(values, "Hud.watermark.x", hud.getWatermark().getX()));
         hud.getWatermark().setY(intValue(values, "Hud.watermark.y", hud.getWatermark().getY()));
-        if (values.containsKey("Hud.moduleList.right")) {
-            hud.getModuleList().setRightEdge(intValue(values, "Hud.moduleList.right",
-                    hud.getModuleList().getStoredRightEdge()));
-        } else if (values.containsKey("Hud.moduleList.x")) {
-            // Older configs stored the left edge; keep that spot and anchor on its right edge.
-            hud.getModuleList().setX(intValue(values, "Hud.moduleList.x", hud.getModuleList().getX()));
-        }
-        if (values.containsKey("Hud.moduleList.y")) {
-            hud.getModuleList().setY(intValue(values, "Hud.moduleList.y", hud.getModuleList().getY()));
-        }
         if (values.containsKey("Hud.keybinds.x")) {
             hud.getHotkeys().setX(intValue(values, "Hud.keybinds.x",
                     hud.getHotkeys().getX()));
@@ -260,7 +246,7 @@ public class ConfigManager {
         };
         for (String[] row : legacy) copyValue(values, row[0], row[1]);
 
-        String[] modules = {"KillAura", "AimAssist", "BowAimbot", "FastBow", "AutoBlock"};
+        String[] modules = {"KillAura", "AimAssist", "AutoBlock"};
         String[] rows = {"Players", "Passive", "Hostile", "Teammates", "Invisibles",
                 "Mobs", "Non Players"};
         for (String module : modules) {
@@ -290,8 +276,35 @@ public class ConfigManager {
         if (value != null) values.putIfAbsent(to, value);
     }
 
+    /** HackerDetector is Anticheat now; carry its settings and add the new checks once. */
+    private static void migrateAnticheat(Map<String, String> values) {
+        boolean legacy = values.containsKey("HackerDetector.Checks")
+                || values.containsKey("HackerDetector.enabled")
+                || values.containsKey("HackerDetector.key");
+        migrateLegacyHackerDetectorSelf(values);
+        if (legacy && !values.containsKey("Anticheat.Checks")) {
+            String checks = values.get("HackerDetector.Checks");
+            if (checks != null) {
+                if (checks.isEmpty()) {
+                    // An empty old list means the user selected nothing; keep it empty.
+                    values.put("Anticheat.Checks", "");
+                } else {
+                    StringBuilder out = new StringBuilder(checks);
+                    for (String check : new String[]{
+                            "Hitbox", "Wall", "NoSwing", "NoSlowdown", "Sprint", "BadPackets"}) {
+                        if (("," + checks + ",").contains("," + check + ",")) continue;
+                        if (out.length() > 0) out.append(',');
+                        out.append(check);
+                    }
+                    values.put("Anticheat.Checks", out.toString());
+                }
+            }
+        }
+        moveRenamedModule(values, "HackerDetector", "Anticheat");
+    }
+
     /** HackerDetector's Self was a Checks option; it is now a separate toggle. */
-    private static void migrateHackerDetectorSelf(Map<String, String> values) {
+    private static void migrateLegacyHackerDetectorSelf(Map<String, String> values) {
         if (values.containsKey("HackerDetector.Self")) return;
         String checks = values.get("HackerDetector.Checks");
         if (checks == null) return;
@@ -453,6 +466,35 @@ public class ConfigManager {
             out.append(entry);
         }
         if (changed) values.put("HUD.Elements", out.toString());
+    }
+
+    /**
+     * Module List left the HUD and is the Array List module now. Its toggle, filters and saved
+     * corner move to the module's own keys, and the old HUD keys are dropped.
+     */
+    private static void migrateArrayList(Map<String, String> values) {
+        String enabled = values.get("HUD.Module List");
+        if (enabled != null) values.putIfAbsent("Array List.enabled", enabled);
+        String[] filters = {"Hide Tags", "Hide Render Modules", "Hide Player Modules", "DumbNames"};
+        for (String filter : filters) {
+            copyValue(values, "HUD." + filter, "Array List." + filter);
+            values.remove("HUD." + filter);
+        }
+        values.remove("HUD.Module List");
+
+        String right = values.get("Hud.moduleList.right");
+        if (right != null) {
+            // X is the distance from the right screen edge, so the saved corner follows a
+            // different GUI scale instead of pointing at a fixed pixel column.
+            try {
+                int width = new ScaledResolution(Minecraft.getMinecraft()).getScaledWidth();
+                int offset = Math.max(0, width - Integer.parseInt(right));
+                values.putIfAbsent("Array List.X", Integer.toString(offset));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        copyValue(values, "Hud.moduleList.y", "Array List.Y");
+        values.keySet().removeIf(key -> key.startsWith("Hud.moduleList."));
     }
 
     /** Scaffold.Tower was a boolean before the Tower mode setting existed. */
@@ -649,7 +691,14 @@ public class ConfigManager {
                         entry.getValue());
             }
         }
+        // NoClickDelay is a DelayRemovers toggle now. Carry its toggle, bind, favourite and
+        // click setting to the new module, then drop the old keys.
         migrateRenamedModule(values, "No Click Delay", "NoClickDelay");
+        copyModuleState(values, "NoClickDelay", "DelayRemovers");
+        if ("true".equalsIgnoreCase(values.get("NoClickDelay.enabled"))) {
+            values.putIfAbsent("DelayRemovers.No Click Delay", "true");
+        }
+        values.keySet().removeIf(key -> key.startsWith("NoClickDelay."));
         migrateRenamedModule(values, "Internet", "Blink");
         migrateRenamedModule(values, "NoSlow", "NoSlowdown");
         // TargetHUD is TargetInfo now. Keep its toggle, bind and saved HUD position.
@@ -666,7 +715,7 @@ public class ConfigManager {
         migrateRenamedModule(values, "GUI", "HUD");
         migrateRenamedModule(values, "Interface", "HUD");
         migrateTweaksModules(values);
-        migrateHackerDetectorSelf(values);
+        migrateAnticheat(values);
         // Hotkeys (formerly Keybind Viewer) used to be its own module; it is a HUD toggle now.
         if ("true".equalsIgnoreCase(values.get("Keybind Viewer.enabled"))) {
             values.putIfAbsent("HUD.Keybind Viewer", "true");
@@ -761,6 +810,7 @@ public class ConfigManager {
         if (configVersion < 23) migrateLeftClickerTrigger(values);
         if (configVersion < 22) migrateHudElements(values);
         migrateHotkeysName(values);
+        migrateArrayList(values);
         if (configVersion < 18) migrateRemovedModeEntries(values);
         // The module is Scaffold again. Move everything written under Bridge, including the
         // block-counter HUD position, so a config keeps working.

@@ -120,6 +120,8 @@ public class KillAura extends Module {
     private LockViewMouseHelper lockViewMouse;
     /** True while a silent aim is being eased back to the camera after the last target. */
     private boolean returning;
+    /** True while a return waits for a screen to close before it takes its next step. */
+    private boolean returnPaused;
     private int returnTicks;
     /** Timer's NormalizeDuringCombat checks this instead of keeping a second combat clock. */
     public static boolean hasTarget() {
@@ -172,8 +174,8 @@ public class KillAura extends Module {
     public void onTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.START) return;
 
-        // A silent rotation the server is still holding is unwound even with the module off,
-        // so turning it off eases the view back instead of snapping it in one packet.
+        // A silent aim the server still holds is unwound even with the module off, so turning
+        // it off eases the view home through the smoother instead of snapping in one packet.
         if (!isEnabled()) {
             restoreLockViewMouse();
             tickReturn();
@@ -213,20 +215,23 @@ public class KillAura extends Module {
         // the order a real click produces. Sent at the end of the tick instead, every hit
         // arrived after the flying packet and read as a post-movement attack.
         EntityLivingBase current = target;
+        // Bank this tick's CPS before any gate can hold the hit. Fed only on allowed ticks,
+        // the budget made every gated click wait an extra interval and slowed the whole aura.
+        boolean due = clickDue();
         boolean attackNow = !stopOnBlock() && !usingOtherItem() && canAttack(current)
                 && AutoBlock.canKillAuraAttack()
-                && (!holdAttackSetting.getValue() || attackKeyHeld()) && clickDue();
+                && (!holdAttackSetting.getValue() || attackKeyHeld()) && due;
         if (attackNow && HitSelect.suppressing(current)) {
             HitSelect.fakeSwing();
             attackNow = false;
         }
         if (attackNow) {
             HitSelect.consumeSecondHit(current);
-            // The sword block has to be off the server before the C02, or NCP flags the hit
-            // as impossible (attacking while the use-item flag is up). AutoBlock re-arms its
-            // block before the next movement packet so it never trails the C03.
+            // AutoBlock gates the hit while its block is up. Sending a C07 or C09 here would put
+            // a use/release packet in the same tick as the C02, which Grim PacketOrderI flags.
             AutoBlock.beforeKillAuraAttack();
             if (attack(current)) {
+                consumeClick();
                 HitSelect.noteHit(current);
                 advanceTarget();
             }
@@ -492,6 +497,14 @@ public class KillAura extends Module {
             return;
         }
 
+        if (returnPaused) {
+            // The view may have moved while a screen was open. Rejoin the rotation the server
+            // really holds before aiming, so the new look is a turn and not a jump back.
+            returnPaused = false;
+            if (RotationManager.hasServerRotation()) {
+                aim.reset(RotationManager.serverYaw(), RotationManager.serverPitch());
+            }
+        }
         if (!aimInitialised) {
             // Start from the rotation the server already holds, so the first look is a turn
             // rather than a jump.
@@ -648,16 +661,29 @@ public class KillAura extends Module {
     }
 
     /**
-     * One tick's step back to the camera, at the same speed as an ordinary turn, so the server
-     * sees the view come home instead of it being dropped the first tick the module has
-     * nothing to aim at. Once the aim is within one mouse step of the camera the player's own
-     * rotation is what goes out again.
+     * One tick's step back to the camera, at the quick end of the configured speeds, so the
+     * server sees the view come home through the smoother instead of being snapped back in
+     * one packet. Once the aim is within one mouse step of the camera it is sent one last
+     * time and the player's own rotation takes over on the next packet.
      */
     private void tickReturn() {
         if (!returning) return;
-        if (mc.thePlayer == null || mc.currentScreen != null || !isSilentRotations()) {
+        if (mc.thePlayer == null || !isSilentRotations()) {
             endReturn();
             return;
+        }
+        // A screen must not drop the aim. Keep the return pending; when the screen closes it
+        // resumes from the rotation the server really holds, so closing the module in the
+        // ClickGUI still eases home.
+        if (mc.currentScreen != null) {
+            returnPaused = true;
+            return;
+        }
+        if (returnPaused) {
+            returnPaused = false;
+            if (RotationManager.hasServerRotation()) {
+                aim.reset(RotationManager.serverYaw(), RotationManager.serverPitch());
+            }
         }
         if (++returnTicks > MAX_RETURN_TICKS) {
             endReturn();
@@ -666,27 +692,30 @@ public class KillAura extends Module {
 
         float cameraYaw = SilentLook.cameraYaw();
         float cameraPitch = SilentLook.cameraPitch();
-        // No target to chase: the low end of each range is the calmest turn home, the value
-        // LiquidBounce uses when a rotation update has no target either.
+        // A quick turn home: the top of each range, still stepped by the smoother and rounded
+        // onto the mouse grid, so the packet follows the turn instead of jumping to the camera.
         aim.tick(cameraYaw, cameraPitch,
-                RotationUtil.speed(horizontalSpeedSetting.getLow()),
-                RotationUtil.speed(verticalSpeedSetting.getLow()), smoothingSetting.getValue());
+                RotationUtil.speed(horizontalSpeedSetting.getHigh()),
+                RotationUtil.speed(verticalSpeedSetting.getHigh()), smoothingSetting.getValue());
 
         double step = RotationUtil.mouseStep();
-        if (step > 0.0D
+        boolean home = step > 0.0D
                 && Math.abs(MathHelper.wrapAngleTo180_float(cameraYaw - aim.yaw())) < step
-                && Math.abs(cameraPitch - aim.pitch()) < step) {
-            endReturn();
-            return;
-        }
+                && Math.abs(cameraPitch - aim.pitch()) < step;
 
         // Another module may already own this tick's rotation. Returning is the lowest claim,
         // so the arbiter keeps that aim and drops this one instead of overwriting it.
+        // Send the final step before the handover: ending first dropped it, and the next
+        // packet jumped from the previous aim straight to the camera.
         requestSilentAim(CombatArbiter.PRIORITY_RETURN);
+        if (home) {
+            endReturn();
+        }
     }
 
     private void endReturn() {
         returning = false;
+        returnPaused = false;
         returnTicks = 0;
         aimInitialised = false;
     }
@@ -797,11 +826,15 @@ public class KillAura extends Module {
         double cps = cpsSetting.random();
         if (cps <= 0.0D) return false;
 
-        clickBudget += cps / 20.0D;
-        if (clickBudget < 1.0D) return false;
+        // Two clicks of credit, so a gate that holds a hit costs one interval and not the
+        // whole pace; the cap keeps a longer stall from turning into a burst.
+        clickBudget = Math.min(2.0D, clickBudget + cps / 20.0D);
+        return clickBudget >= 1.0D;
+    }
 
-        clickBudget = Math.min(1.0D, clickBudget - 1.0D);
-        return true;
+    /** Spends the banked click once the hit really went out. */
+    private void consumeClick() {
+        clickBudget = Math.max(0.0D, clickBudget - 1.0D);
     }
 
     private boolean attack(EntityLivingBase target) {
@@ -848,8 +881,10 @@ public class KillAura extends Module {
         restoreLockViewMouse();
         clearTarget();
         if (aimInitialised && isSilentRotations()) {
-            // Let the server's rotation return on its own step rather than dropping it.
+            // Let the server's rotation return on its own step rather than dropping it. The
+            // pause makes the return resume from the server rotation after a reset.
             returning = true;
+            returnPaused = true;
             returnTicks = 0;
         } else {
             endReturn();
@@ -887,7 +922,7 @@ public class KillAura extends Module {
         return true;
     }
 
-    /** The aura instance, used by TargetStrafe and AutoBlock. */
+    /** The aura instance, used by AutoBlock. */
     public static KillAura instance() {
         return instance;
     }
@@ -912,6 +947,13 @@ public class KillAura extends Module {
     @Override
     public void onDisable() {
         restoreLockViewMouse();
-        reset();
+        // Keep the server's silent aim alive and turn it home. Dropping it here made the next
+        // packet jump straight to the camera instead of following the smoothed return.
+        if (aimInitialised && isSilentRotations()) {
+            beginReturn();
+        } else {
+            endReturn();
+        }
+        clearTarget();
     }
 }

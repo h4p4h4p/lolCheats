@@ -6,18 +6,26 @@ import com.twocrit.settings.RangeSetting;
 import com.twocrit.settings.Setting;
 import com.twocrit.settings.SliderSetting;
 import com.twocrit.util.ClickState;
+import com.twocrit.util.MovementInputStack;
 import com.twocrit.util.PacketBus;
 import com.twocrit.util.PlayerUtil;
+import net.minecraft.block.BlockAir;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.network.Packet;
+import net.minecraft.network.play.client.C02PacketUseEntity;
+import net.minecraft.network.play.client.C03PacketPlayer;
 import net.minecraft.network.play.server.S07PacketRespawn;
 import net.minecraft.network.play.server.S08PacketPlayerPosLook;
 import net.minecraft.network.play.server.S12PacketEntityVelocity;
 import net.minecraft.network.play.server.S27PacketExplosion;
+import net.minecraft.util.BlockPos;
+import net.minecraft.util.MathHelper;
+import net.minecraft.util.MovementInput;
 import net.minecraft.util.Vec3;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 
@@ -33,12 +41,20 @@ public class Velocity extends Module {
     public static final String MODE_WATCHDOG = "Watchdog";
     public static final String MODE_DELAY = "Delay";
     public static final String MODE_DYNAMIC = "Dynamic";
+    public static final String MODE_GROUND = "Ground";
+    public static final String MODE_TICK = "Tick";
+    public static final String MODE_BOUNCE = "Bounce";
+    public static final String MODE_AAC = "AAC";
+    public static final String MODE_KARHU = "Karhu";
 
     /** A hit below this upward speed is a rod pull or a nudge, not a jump-reset hit. */
     private static final double MIN_JUMP_KNOCKBACK = 0.1D;
+    /** Above Speed and LongJump, so Ground's one-tick jump cancel is the last write. */
+    private static final int GROUND_INPUT_PRIORITY = 350;
 
     private final ModeSetting modeSetting = new ModeSetting("Mode",
-            new String[]{MODE_STANDARD, MODE_JUMP_RESET, MODE_WATCHDOG, MODE_DELAY, MODE_DYNAMIC}, 0);
+            new String[]{MODE_STANDARD, MODE_JUMP_RESET, MODE_WATCHDOG, MODE_DELAY, MODE_DYNAMIC,
+                    MODE_GROUND, MODE_TICK, MODE_BOUNCE, MODE_AAC, MODE_KARHU}, 0);
     private final SliderSetting horizontalSetting = new SliderSetting("Horizontal", 0, -1.0, 1.0, 0.1);
     private final SliderSetting verticalSetting = new SliderSetting("Vertical", 0, 0.0, 1.0, 0.1);
     private final SliderSetting chanceSetting = new SliderSetting("Chance", 100, 0, 100, 1);
@@ -90,6 +106,18 @@ public class Velocity extends Module {
             new SliderSetting("Attack Reduce Range", 3.0, 1.0, 6.0, 0.1);
     private final BooleanSetting watchdogIgnoreBlockSetting =
             new BooleanSetting("Ignore Block", false);
+
+    // Ground, Tick, Bounce and Karhu use a short timer that starts on the player's own S12.
+    private final SliderSetting groundDelaySetting =
+            new SliderSetting("Ground Delay", "Ground.Delay", 1, 0, 20, 1);
+    private final SliderSetting tickVelocitySetting =
+            new SliderSetting("Tick Velocity", "Tick.Velocity", 1, 1, 6, 1);
+    private final SliderSetting bounceTickSetting =
+            new SliderSetting("Bounce Tick", "Bounce.Tick", 0, 0, 6, 1);
+    private final BooleanSetting bounceVerticalSetting =
+            new BooleanSetting("Bounce Vertical", "Bounce.Vertical", false);
+    private final BooleanSetting bounceHorizontalSetting =
+            new BooleanSetting("Bounce Horizontal", "Bounce.Horizontal", false);
 
     private final Minecraft mc = Minecraft.getMinecraft();
     private volatile int playerId = -1;
@@ -180,6 +208,22 @@ public class Velocity extends Module {
     private volatile int velocityDelayLow = 3;
     private volatile int velocityDelayHigh = 5;
 
+    // New modes run on the client thread; only the packet reset is shared with Netty.
+    private boolean groundMode;
+    private boolean tickMode;
+    private boolean bounceMode;
+    private boolean aacMode;
+    private boolean karhuMode;
+    private double groundDelay = 1.0D;
+    private int tickVelocity = 1;
+    private int bounceTick;
+    private boolean bounceVertical;
+    private boolean bounceHorizontal;
+    private volatile boolean velocityActive;
+    private volatile int velocityTicks;
+    private volatile boolean attackedSinceMovement;
+    private String lastMode;
+
     public Velocity() {
         super("Velocity", Category.COMBAT);
         settings.add(modeSetting);
@@ -207,8 +251,15 @@ public class Velocity extends Module {
         settings.add(watchdogHurtTimeMaxSetting);
         settings.add(watchdogReduceRangeSetting);
         settings.add(watchdogIgnoreBlockSetting);
+        settings.add(groundDelaySetting);
+        settings.add(tickVelocitySetting);
+        settings.add(bounceTickSetting);
+        settings.add(bounceVerticalSetting);
+        settings.add(bounceHorizontalSetting);
         MinecraftForge.EVENT_BUS.register(this);
         PacketBus.subscribe("Velocity", PacketBus.Direction.INBOUND, 0, this::onPacket);
+        // AAC only scales while no attack packet has left since the last movement packet.
+        PacketBus.subscribe("Velocity.Attack", PacketBus.Direction.OUTBOUND, 0, this::onOutbound);
     }
 
     @Override
@@ -217,6 +268,11 @@ public class Velocity extends Module {
         if (MODE_WATCHDOG.equals(mode())) return MODE_WATCHDOG;
         if (MODE_DELAY.equals(mode())) return MODE_DELAY;
         if (MODE_DYNAMIC.equals(mode())) return MODE_DYNAMIC;
+        if (MODE_GROUND.equals(mode())) return MODE_GROUND;
+        if (MODE_TICK.equals(mode())) return MODE_TICK;
+        if (MODE_BOUNCE.equals(mode())) return MODE_BOUNCE;
+        if (MODE_AAC.equals(mode())) return MODE_AAC;
+        if (MODE_KARHU.equals(mode())) return MODE_KARHU;
         return multiplier(horizontalSetting.getValue()) + "h "
                 + multiplier(verticalValue()) + "v";
     }
@@ -237,6 +293,13 @@ public class Velocity extends Module {
         // every setting it does not recognise, which used to include the picker itself and
         // trapped the module in Watchdog.
         if (setting == modeSetting) return true;
+        if (MODE_GROUND.equals(mode())) return setting == groundDelaySetting;
+        if (MODE_TICK.equals(mode())) return setting == tickVelocitySetting;
+        if (MODE_BOUNCE.equals(mode())) {
+            return setting == bounceTickSetting || setting == bounceVerticalSetting
+                    || setting == bounceHorizontalSetting;
+        }
+        if (MODE_AAC.equals(mode()) || MODE_KARHU.equals(mode())) return false;
         if (MODE_DELAY.equals(mode())) {
             // Delay only needs its hold length; the hit is always replayed, with no jump.
             return setting == delayTicksSetting;
@@ -297,7 +360,10 @@ public class Velocity extends Module {
                 || setting == watchdogMaxAirDelaySetting || setting == watchdogAttackReduceSetting
                 || setting == watchdogAttackMinSetting || setting == watchdogAttackMaxSetting
                 || setting == watchdogHurtTimeMinSetting || setting == watchdogHurtTimeMaxSetting
-                || setting == watchdogReduceRangeSetting || setting == watchdogIgnoreBlockSetting) {
+                || setting == watchdogReduceRangeSetting || setting == watchdogIgnoreBlockSetting
+                || setting == groundDelaySetting || setting == tickVelocitySetting
+                || setting == bounceTickSetting || setting == bounceVerticalSetting
+                || setting == bounceHorizontalSetting) {
             return false;
         }
         return super.isSettingVisible(setting);
@@ -314,7 +380,13 @@ public class Velocity extends Module {
         syncSettings();
         if (!isEnabled()) return;
         EntityPlayerSP player = mc.thePlayer;
-        if (player != null) playerId = player.getEntityId();
+        if (player != null) {
+            if (playerId != player.getEntityId()) {
+                playerId = player.getEntityId();
+                resetModeState();
+            }
+            if (velocityActive && velocityTicks < 100) velocityTicks++;
+        }
         applyClamp(player);
 
         // Watchdog re-arms the airborne absorb once the player is back on the ground.
@@ -324,6 +396,13 @@ public class Velocity extends Module {
         }
         tickWatchdog(player);
         tickVelocityHold(player);
+
+        // Ground cancels the jump on the tick after its ground spoof. The wrapper is dropped
+        // by MovementInputStack at the start of the next client tick.
+        if (groundMode && player != null
+                && velocityTicks == (int) Math.round(groundDelay) + 1) {
+            MovementInputStack.install("Velocity.Ground", GROUND_INPUT_PRIORITY, GroundInput::new);
+        }
 
         // Rise's jump reset (and Dynamic's post-delay jump): jump on the tick after a hit that
         // carried upward knockback, so the
@@ -348,6 +427,62 @@ public class Velocity extends Module {
             }
         }
 
+    }
+
+    /**
+     * Runs after the player's own update and before the client builds its movement packet.
+     * Ground and Karhu write the packet's ground flag here. Tick, Bounce and AAC shape the
+     * motion that the next movement packet will carry.
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void onPlayerTickEnd(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || event.player == null
+                || event.player != mc.thePlayer || !isEnabled()) {
+            return;
+        }
+        EntityPlayerSP player = mc.thePlayer;
+        if (player == null || mc.theWorld == null) return;
+
+        if (groundMode && velocityTicks == (int) Math.round(groundDelay)) {
+            player.onGround = true;
+        }
+
+        if (tickMode && player.hurtTime == 10 - tickVelocity) {
+            player.motionX = 0.0D;
+            player.motionZ = 0.0D;
+        }
+
+        if (bounceMode && player.hurtTime == 9 - bounceTick) {
+            if (bounceHorizontal) {
+                if (PlayerUtil.isMoving(player)) {
+                    double speed = Math.hypot(player.motionX, player.motionZ);
+                    if (speed > 1.0E-4D) PlayerUtil.strafe(player, speed);
+                } else {
+                    player.motionX *= -1.0D;
+                    player.motionZ *= -1.0D;
+                }
+            }
+            if (bounceVertical) player.motionY *= -1.0D;
+        }
+
+        // Rise's AAC checks that no attack packet has left since the last movement packet.
+        if (aacMode && player.onGround && player.hurtTime > 0 && !attackedSinceMovement) {
+            player.motionX *= 0.6D;
+            player.motionZ *= 0.6D;
+        }
+
+        // Rise replaces the collision box of the air block above the feet. TwoCrit has no
+        // block-collision event, so Karhu uses the packet-level ground flag at the same window.
+        if (karhuMode && velocityActive && player.hurtTime > 0 && velocityTicks <= 9
+                && airBlockAboveFeet(player)) {
+            player.onGround = true;
+        }
+    }
+
+    private boolean airBlockAboveFeet(EntityPlayerSP player) {
+        BlockPos pos = new BlockPos(player.posX,
+                MathHelper.floor_double(player.posY) + 1.0D, player.posZ);
+        return mc.theWorld.getBlockState(pos).getBlock() instanceof BlockAir;
     }
 
     /**
@@ -421,6 +556,20 @@ public class Velocity extends Module {
         jumpResetMode = MODE_JUMP_RESET.equals(mode());
         delayMode = MODE_DELAY.equals(mode());
         dynamicMode = MODE_DYNAMIC.equals(mode());
+        groundMode = MODE_GROUND.equals(mode());
+        tickMode = MODE_TICK.equals(mode());
+        bounceMode = MODE_BOUNCE.equals(mode());
+        aacMode = MODE_AAC.equals(mode());
+        karhuMode = MODE_KARHU.equals(mode());
+        String currentMode = mode();
+        if (lastMode != null && !lastMode.equals(currentMode)) resetModeState();
+        lastMode = currentMode;
+        // The first timer tick is 1, so 0 behaves as the first tick instead of never firing.
+        groundDelay = Math.max(1.0D, groundDelaySetting.getValue());
+        tickVelocity = (int) Math.round(tickVelocitySetting.getValue());
+        bounceTick = (int) Math.round(bounceTickSetting.getValue());
+        bounceVertical = bounceVerticalSetting.getValue();
+        bounceHorizontal = bounceHorizontalSetting.getValue();
         int delayLow = (int) Math.round(delayTicksSetting.getLow());
         int delayHigh = (int) Math.round(delayTicksSetting.getHigh());
         velocityDelayLow = Math.max(1, Math.min(delayLow, delayHigh));
@@ -475,6 +624,11 @@ public class Velocity extends Module {
         // is safe to read here.
         int id = playerId;
         if (id < 0) return;
+        if (packet instanceof S12PacketEntityVelocity
+                && ((S12PacketEntityVelocity) packet).getEntityID() == id) {
+            velocityActive = true;
+            velocityTicks = 0;
+        }
         if ((delayMode || dynamicMode || velocityHolding)
                 && (packet instanceof S08PacketPlayerPosLook
                 || packet instanceof S07PacketRespawn)) {
@@ -816,9 +970,34 @@ public class Velocity extends Module {
         velocityHoldJumpWorthy = false;
     }
 
+    /**
+     * AAC needs the same "attack since the last movement packet" flag Rise reads from its
+     * packet helper. The flag is written on the channel thread and read on the client thread.
+     */
+    private void onOutbound(PacketBus.Event event) {
+        if (!active) return;
+        Packet packet = event.packet();
+        if (packet instanceof C02PacketUseEntity
+                && ((C02PacketUseEntity) packet).getAction()
+                == C02PacketUseEntity.Action.ATTACK) {
+            attackedSinceMovement = true;
+        } else if (packet instanceof C03PacketPlayer) {
+            attackedSinceMovement = false;
+        }
+    }
+
+    private void resetModeState() {
+        velocityActive = false;
+        velocityTicks = 0;
+        attackedSinceMovement = false;
+        MovementInputStack.uninstall("Velocity.Ground");
+    }
+
     @Override
     public void onEnable() {
         syncSettings();
+        resetModeState();
+        lastMode = mode();
         watchdogAbsorbed = false;
         watchdogHasVelocity = false;
         watchdogJumpPending = false;
@@ -857,6 +1036,26 @@ public class Velocity extends Module {
             releaseVelocityHold(false);
         }
         clampPending = false;
+        resetModeState();
         active = false;
+    }
+
+    /** One tick of input with jump forced off for Ground's cancellation tick. */
+    private static final class GroundInput extends MovementInput {
+
+        private final MovementInput delegate;
+
+        private GroundInput(MovementInput delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public void updatePlayerMoveState() {
+            delegate.updatePlayerMoveState();
+            moveForward = delegate.moveForward;
+            moveStrafe = delegate.moveStrafe;
+            sneak = delegate.sneak;
+            jump = false;
+        }
     }
 }

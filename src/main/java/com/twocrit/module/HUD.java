@@ -40,9 +40,6 @@ public class HUD extends Module {
     private final BooleanSetting watermarkSetting = new BooleanSetting("Watermark", true);
     private final StringSetting watermarkTextSetting =
             new StringSetting("Watermark Text", "").withPlaceholder("default");
-    private final BooleanSetting moduleListSetting = new BooleanSetting("Module List", true);
-    private final BooleanSetting hideTagsSetting = new BooleanSetting("Hide Tags", false);
-    private final BooleanSetting dumbNamesSetting = new BooleanSetting("Dumb Names", "DumbNames", false);
     /** Whitelist of optional HUD elements; only selected entries are shown. */
     private final SelectSetting elementsSetting = new SelectSetting("Elements", new String[]{
             ELEMENT_HOTKEYS, ELEMENT_FPS, ELEMENT_BPS, ELEMENT_PING,
@@ -71,10 +68,6 @@ public class HUD extends Module {
 
         watermarkSetting.setGroup(GENERAL_GROUP);
         watermarkTextSetting.setGroup(GENERAL_GROUP);
-        moduleListSetting.setGroup(GENERAL_GROUP);
-        hideTagsSetting.setGroup(GENERAL_GROUP);
-        dumbNamesSetting.setGroup(GENERAL_GROUP);
-
         panelModeSetting.setGroup(APPEARANCE_GROUP);
         bgDimSetting.setGroup(APPEARANCE_GROUP);
         accentSetting.setGroup(APPEARANCE_GROUP);
@@ -91,9 +84,6 @@ public class HUD extends Module {
         // a group title into one dropdown.
         settings.add(watermarkSetting);
         settings.add(watermarkTextSetting);
-        settings.add(moduleListSetting);
-        settings.add(hideTagsSetting);
-        settings.add(dumbNamesSetting);
         settings.add(elementsSetting);
         settings.add(panelModeSetting);
         settings.add(bgDimSetting);
@@ -149,20 +139,6 @@ public class HUD extends Module {
     public String getWatermarkText() {
         String text = watermarkTextSetting.getValue();
         return text == null ? "" : text.trim();
-    }
-
-    public boolean shouldShowModuleList() {
-        return moduleListSetting.getValue();
-    }
-
-    /** Drops the tag suffix from every module list row, leaving just the module names. */
-    public boolean shouldHideTags() {
-        return hideTagsSetting.getValue();
-    }
-
-    /** Shows each module under a silly alias instead of its real name. */
-    public boolean shouldUseDumbNames() {
-        return dumbNamesSetting.getValue();
     }
 
     /** True when the ClickGUI and HUD draw setting names with spaces. */
@@ -223,9 +199,6 @@ public class HUD extends Module {
     @Override
     public boolean isSettingVisible(Setting setting) {
         if (setting == watermarkTextSetting) return watermarkSetting.getValue();
-        if (setting == hideTagsSetting || setting == dumbNamesSetting) {
-            return moduleListSetting.getValue();
-        }
         if (setting == animationTimeSetting) {
             return !ANIMATION_NONE.equals(animationSetting.getValue());
         }

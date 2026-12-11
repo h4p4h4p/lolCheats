@@ -26,6 +26,11 @@ public final class NameFormat {
         return module(module.getName());
     }
 
+    /** Module name with spaces, independent of the HUD's name style setting. */
+    public static String moduleSpaced(Module module) {
+        return addSpaces(module.getName());
+    }
+
     public static String module(String name) {
         HUD hud = HUD.get();
         return hud == null || hud.shouldSpaceModuleNames() ? addSpaces(name) : name;

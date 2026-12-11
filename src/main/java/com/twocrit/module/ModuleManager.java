@@ -18,9 +18,10 @@ public class ModuleManager {
         modules.add(new TickBase());
         modules.add(new AntiPacketKick());
         modules.add(new NoGuiClose());
-        modules.add(new HackerDetector());
+        modules.add(new Anticheat());
         modules.add(new Sprint());
         modules.add(new MoveFix());
+        modules.add(new InstantStop());
         modules.add(new InvMove());
         modules.add(new MoreKB());
         modules.add(new NoSlowdown());
@@ -30,8 +31,6 @@ public class ModuleManager {
         modules.add(new Blink());
         modules.add(new FakeLag());
         modules.add(new AimAssist());
-        modules.add(new BowAimbot());
-        modules.add(new FastBow());
         modules.add(new HitSelect());
         modules.add(new KillAura());
         modules.add(new AutoTool());
@@ -39,11 +38,9 @@ public class ModuleManager {
         modules.add(new AutoBlock());
         modules.add(new Builder());
         modules.add(new KillMessage());
-        modules.add(new TargetStrafe());
         modules.add(new LeftClicker());
         modules.add(new AntiBot());
         modules.add(new Criticals());
-        modules.add(new NoClickDelay());
         modules.add(new Reach());
         modules.add(new RightClicker());
         modules.add(new FastPlace());
@@ -51,6 +48,8 @@ public class ModuleManager {
         modules.add(new InvManager());
         modules.add(new AutoArmor());
         modules.add(new AutoGapple());
+        modules.add(new DropProtect());
+        modules.add(new DelayRemovers());
         modules.add(new FastUse());
         modules.add(new Velocity());
         modules.add(new Backtrack());
@@ -58,7 +57,7 @@ public class ModuleManager {
         modules.add(new AntiFireball());
         modules.add(new Esp());
         modules.add(new NoRender());
-        modules.add(new Notifications());
+        modules.add(new MotionBlur());
         modules.add(new Trajectories());
         modules.add(new Nametags());
         modules.add(new LossGhost());
@@ -75,6 +74,7 @@ public class ModuleManager {
         modules.add(new Freecam());
         modules.add(new Rotations());
         modules.add(new HUD());
+        modules.add(new ArrayListModule());
         modules.add(new ClientSpoofer());
         modules.add(new Flight());
         modules.add(new AntiVoid());

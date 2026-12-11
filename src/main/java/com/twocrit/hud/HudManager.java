@@ -20,9 +20,9 @@ import java.util.Locale;
 /**
  * Owns the HUD elements and the live values the text tokens read.
  *
- * Watermark and module list keep their HUD module toggles; every element has its own
- * position, which on-canvas editing moves and the config persists. Text elements are a
- * dynamic list so the user can place any number of lines.
+ * Watermark keeps its HUD module toggle; every element has its own position, which on-canvas
+ * editing moves and the config persists. Text elements are a dynamic list so the user can
+ * place any number of lines. The enabled-module list is the separate Array List module.
  */
 public class HudManager {
 
@@ -35,7 +35,6 @@ public class HudManager {
 
     private final Minecraft mc = Minecraft.getMinecraft();
     private final WatermarkHudElement watermark = new WatermarkHudElement();
-    private final ModuleListHudElement moduleList = new ModuleListHudElement();
     private final HotkeysHudElement hotkeys = new HotkeysHudElement(watermark);
     private final FpsHudElement fps = new FpsHudElement();
     private final BpsHudElement bps = new BpsHudElement(this);
@@ -68,7 +67,6 @@ public class HudManager {
 
     public HudManager() {
         elements.add(watermark);
-        elements.add(moduleList);
         elements.add(hotkeys);
         elements.add(fps);
         elements.add(bps);
@@ -85,10 +83,6 @@ public class HudManager {
 
     public WatermarkHudElement getWatermark() {
         return watermark;
-    }
-
-    public ModuleListHudElement getModuleList() {
-        return moduleList;
     }
 
     public HotkeysHudElement getHotkeys() {
@@ -276,9 +270,7 @@ public class HudManager {
     public void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
 
-        // The module list measures its rows once per tick; see ModuleListHudElement. The
-        // potion rows also change on a tick-sized scale, not once per frame.
-        moduleList.invalidateCache();
+        // The potion rows change on a tick-sized scale, not once per frame.
         potions.invalidateCache();
 
         long now = System.nanoTime();

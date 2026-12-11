@@ -25,6 +25,7 @@ import net.minecraft.network.play.server.S08PacketPlayerPosLook;
 import net.minecraft.potion.Potion;
 import net.minecraft.util.AxisAlignedBB;
 import net.minecraft.util.BlockPos;
+import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.MovementInput;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
@@ -1446,9 +1447,11 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
         rewoundSpeedModule = null;
     }
 
-    /** Rise's status text: a toast while Notifications is on, chat otherwise. */
+    /** Rise's status text, printed to chat. */
     private static void message(String text) {
-        Notifications.status(text);
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.ingameGUI == null) return;
+        mc.ingameGUI.getChatGUI().printChatMessage(new ChatComponentText(text));
     }
 
     private void resetRewound() {

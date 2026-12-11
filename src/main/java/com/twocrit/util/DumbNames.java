@@ -1,10 +1,10 @@
-package com.twocrit.hud;
+package com.twocrit.util;
 
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * The names the module list shows when the HUD's DumbNames toggle is on.
+ * The names the array list shows when its Dumb Names toggle is on.
  *
  * <p>Only the display changes: hidden-module entries, keybinds, the GUI and the config all keep
  * using the real module names, so turning the toggle off restores the list without touching any
@@ -39,13 +39,13 @@ public final class DumbNames {
         NAMES.put("Freecam", "Ghost Cam");
         NAMES.put("Fullbright", "Sun in a Bottle");
         NAMES.put("HUD", "Clutter");
-        NAMES.put("HackerDetector", "HOA President");
+        NAMES.put("Anticheat", "HOA President");
         NAMES.put("HitSelect", "Click Connoisseur");
         NAMES.put("InvMove", "Inventory Runner");
         NAMES.put("KillAura", "Hug Dispenser");
         NAMES.put("LeftClicker", "Click Spammer");
         NAMES.put("MoreKB", "Yeet Stick");
-        NAMES.put("NoClickDelay", "Instant Gratification");
+        NAMES.put("DelayRemovers", "Instant Gratification");
         NAMES.put("NoFall", "Feather Feet");
         NAMES.put("NoRotate", "Neck Stiffener");
         NAMES.put("NoSlowdown", "Buttered Feet");
@@ -56,7 +56,6 @@ public final class DumbNames {
         NAMES.put("Scoreboard", "Number Board");
         NAMES.put("Speed", "Zoomies");
         NAMES.put("Step", "Stair Master");
-        NAMES.put("TargetStrafe", "Orbit Dance");
         NAMES.put("Timer", "Microwave Clock");
     }
 

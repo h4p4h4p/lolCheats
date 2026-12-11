@@ -8,11 +8,17 @@ import com.twocrit.settings.SliderSetting;
 import com.twocrit.util.ChamsRenderer;
 import com.twocrit.util.EspRenderer;
 import com.twocrit.util.RenderUtil;
+import net.minecraft.block.Block;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.util.AxisAlignedBB;
+import net.minecraft.util.BlockPos;
+import net.minecraft.util.MovingObjectPosition;
+import net.minecraft.util.Vec3;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.client.event.RenderLivingEvent;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
@@ -141,9 +147,46 @@ public class Esp extends Module {
         return mc.thePlayer.getDistanceSqToEntity(entity) <= range * range;
     }
 
-    /** Only Visible keeps a player only while a clear line from the camera reaches them. */
+    /**
+     * Only Visible keeps a player while any clear line from the camera reaches the hitbox.
+     * Vanilla's canEntityBeSeen traces one line to the target's eyes, so a player whose head
+     * was behind a wall but whose body was visible was dropped. It also treats glass, leaves
+     * and fences as solid walls. This checks several points on the hitbox and ignores blocks
+     * that do not hide the target.
+     */
     private boolean passesVisibility(Entity entity) {
-        return !onlyVisibleSetting.getValue() || mc.thePlayer.canEntityBeSeen(entity);
+        if (!onlyVisibleSetting.getValue()) return true;
+        if (mc.thePlayer == null || mc.theWorld == null) return false;
+        if (mc.thePlayer.canEntityBeSeen(entity)) return true;
+
+        Vec3 eyes = mc.thePlayer.getPositionEyes(1.0F);
+        AxisAlignedBB box = entity.getEntityBoundingBox();
+        double centerX = (box.minX + box.maxX) * 0.5D;
+        double centerZ = (box.minZ + box.maxZ) * 0.5D;
+        double height = box.maxY - box.minY;
+        // Head top, chest, waist and legs. The top point catches a player peeking over a wall
+        // whose eye line is still blocked.
+        double[] fractions = {0.98D, 0.75D, 0.45D, 0.15D};
+        for (double fraction : fractions) {
+            if (clearSight(eyes, new Vec3(centerX, box.minY + height * fraction, centerZ))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when the line reaches the point without an opaque block in the way. Glass, leaves,
+     * fences, slabs and water are see-through for this check; only an opaque cube hides a
+     * player.
+     */
+    private boolean clearSight(Vec3 from, Vec3 to) {
+        MovingObjectPosition hit = mc.theWorld.rayTraceBlocks(from, to, false, true, false);
+        if (hit == null) return true;
+        BlockPos pos = hit.getBlockPos();
+        IBlockState state = mc.theWorld.getBlockState(pos);
+        Block block = state.getBlock();
+        return !block.isOpaqueCube();
     }
 
     @SubscribeEvent

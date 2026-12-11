@@ -49,6 +49,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * player-update event; this client carries the aim in SilentLook's movement-packet window and
  * places with the aim the server already holds, from the position of its last movement packet,
  * exactly like the Builder. A manual click waits for the C03 that carries its own aim.</p>
+ *
+ * <p>Every Scaffold aim uses MoveFix's Silent correction, like Coolware's Movement Fix. The
+ * walk stays on the camera direction while the server receives the block rotation, so the
+ * player does not drift into the block the aim points at.</p>
  */
 public class Scaffold extends Module {
 
@@ -63,6 +67,11 @@ public class Scaffold extends Module {
     private boolean active;
     private boolean manualPlaceRequest;
     private boolean didPlace;
+
+    /** A slot change held back because this tick already placed a block. */
+    private int pendingSlot = -1;
+    /** True once this tick's click has placed, so the following C09 waits for the next tick. */
+    private boolean placedThisTick;
 
     private int lastPlaceStack = -1;
     private boolean overridingSneak;
@@ -231,6 +240,10 @@ public class Scaffold extends Module {
         // the last one it has. The click below is judged from this position.
         tickFeet = player.getPositionVector();
         solvedThisTick = false;
+        placedThisTick = false;
+        // A swap solved after last tick's placement happens here, before this tick's C08. The
+        // server sees the new slot first; no C09 follows the placement packet.
+        applyPendingSlot();
 
         // The solve armed at the end of the previous tick clicks here, before vanilla moves
         // the player: this is the position the movement packet the aim was solved with has
@@ -470,7 +483,10 @@ public class Scaffold extends Module {
             if (!options.isSilentSwap() && directRestoreSlot == -1) {
                 directRestoreSlot = heldSlot;
             }
-            switchSlot(bestStack);
+            // A C09 right after this tick's C08 reads as a held-slot change while placing.
+            // Keep the swap for the start of the next tick, before its placement click.
+            if (placedThisTick) pendingSlot = bestStack;
+            else switchSlot(bestStack);
         }
 
         didPlace = false;
@@ -894,8 +910,10 @@ public class Scaffold extends Module {
     private void setRotation(Rotation rotation) {
         rotationForPacket = rotation;
         if (options.rotate.getValue()) {
+            // Scaffold always uses MoveFix's Silent correction: the walk stays on the camera
+            // while the server sees the block aim. Strict would walk the player into the block.
             RotationManager.request("Scaffold", CombatArbiter.PRIORITY_MOVEMENT,
-                    rotation.yaw, rotation.pitch, false);
+                    rotation.yaw, rotation.pitch, false, MoveFix.MODE_SILENT);
         }
     }
 
@@ -1024,6 +1042,7 @@ public class Scaffold extends Module {
                     : Math.abs(MathHelper.wrapAngleTo180_float(rotation.yaw - lastPlacedYaw));
             lastPlacedYaw = rotation.yaw;
             blocksPlaced++;
+            placedThisTick = true;
             renderer.markPlaced(placed);
             lastPlaceStack = placeSlot;
 
@@ -1272,6 +1291,8 @@ public class Scaffold extends Module {
         lastPlacedDeltaX = -1.0F;
         lastPlaceStack = -1;
         didPlace = false;
+        pendingSlot = -1;
+        placedThisTick = false;
         manualPlaceRequest = false;
         rotationForPacket = null;
         renderer.setTarget(null, options.targetBlockColour.getValue());
@@ -1325,6 +1346,14 @@ public class Scaffold extends Module {
         directSlot = best;
     }
 
+    /** Applies a slot change that was held back after a placement. */
+    private void applyPendingSlot() {
+        if (pendingSlot < 0) return;
+        int slot = pendingSlot;
+        pendingSlot = -1;
+        switchSlot(slot);
+    }
+
     private void switchSlot(int slot) {
         EntityPlayerSP player = mc.thePlayer;
         if (player == null || slot < 0 || slot > 8) return;
@@ -1368,10 +1397,10 @@ public class Scaffold extends Module {
 
     private void switchSlotDirect(EntityPlayerSP player, int slot) {
         if (player == null || slot < 0 || slot > 8) return;
-        boolean clientChanged = player.inventory.currentItem != slot;
-        if (clientChanged) player.inventory.currentItem = slot;
-        if ((clientChanged || InventoryStateTracker.serverSlot() != slot)
-                && mc.getNetHandler() != null) {
+        if (player.inventory.currentItem != slot) player.inventory.currentItem = slot;
+        // Moving the client slot is enough when the server already holds this slot. A second
+        // C09 here is the BadPackets (Hotbar) duplicate.
+        if (InventoryStateTracker.serverSlot() != slot && mc.getNetHandler() != null) {
             InventoryStateTracker.noteSlot(slot);
             mc.getNetHandler().addToSendQueue(new C09PacketHeldItemChange(slot));
         }
@@ -1511,6 +1540,8 @@ public class Scaffold extends Module {
         clickTarget = null;
         tickFeet = null;
         solvedThisTick = false;
+        pendingSlot = -1;
+        placedThisTick = false;
         manualPlace = false;
         lastPlacedYaw = Float.NaN;
         rotationForPacket = null;

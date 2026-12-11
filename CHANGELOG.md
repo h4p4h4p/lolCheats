@@ -2,7 +2,14 @@
 
 ## 0.4-beta
 
-- Added Lucida Console as the client UI font, with a cached glyph atlas and a Minecraft-font fallback.
+- Added an Alt Manager button to the main menu, with offline accounts and Microsoft device-code login.
+- Split the module list out of the HUD as the new Array List module, with its own toggle, filters, position and scale.
+- Switched the client UI font to Inter Medium, with a cached glyph atlas and a Minecraft-font fallback.
+- Added DelayRemovers with No Click Delay and No Jump Delay toggles; the old NoClickDelay module is retired.
+- Added MotionBlur, a Brutality-style blend of the previous world frame before the HUD.
+- Recoded MoveFix to Brutality's movement correction with Only When Rotating; its Mode setting is gone.
+- Removed the Notifications module; Flight status text prints to chat again.
+- KillAura's silent aim now returns to the camera through the rotation smoothing instead of snapping back.
 - Added the Theme section with a preview plate for the future `theme.png` artwork.
 - Replaced TargetHUD with TargetInfo: KillAura target, 400 ms hold, 400 ms fade, Modern and Legacy modes, W/L status, smoothed health and optional traditional health color.
 - Added per-element HUD scaling. Drag the bottom-right corner in the HUD editor; scale is saved per element.

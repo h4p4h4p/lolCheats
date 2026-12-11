@@ -38,6 +38,8 @@ public final class MovementInputStack {
     public static final int PRIORITY_FLIGHT = 245;
     /** Scaffold's sneak speed, outermost: the final walk speed is the configured one. */
     public static final int PRIORITY_SNEAK_SPEED = 300;
+    /** InstantStop's release inversion, outside Scaffold's speed but inside Velocity's Ground. */
+    public static final int PRIORITY_INSTANT_STOP = 340;
     /** Freecam's frozen input, above everything: no key may reach the body while it flies. */
     public static final int PRIORITY_FREECAM = 400;
 

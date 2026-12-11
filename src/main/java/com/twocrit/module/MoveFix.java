@@ -1,62 +1,136 @@
 package com.twocrit.module;
 
-import com.twocrit.settings.ModeSetting;
+import com.twocrit.settings.BooleanSetting;
+import net.minecraft.util.MathHelper;
+import net.minecraft.util.MovementInput;
 
 /**
- * How the walk is kept consistent with a silent rotation.
+ * Keeps the walk on the camera while a silent aim turns the server's rotation. Ported from
+ * Brutality's MovementFix.
  *
- * <p>A movement packet carries one position and one rotation. With a silent aim that rotation
- * is the aim, so the walk can only do one of two things: stay on the camera, or follow the
- * aim. Turning the keys into the aim's frame keeps the camera direction, which is the same
- * position untouched keys produce; the server never receives the keys, so that turn changes
- * nothing it can see.</p>
- *
- * <p>None and Silent keep the walk on the camera. Silent is the default and the name a config
- * normally carries; None is kept so an old config that selected it still loads. Strict walks
- * along the aim itself with the keys untouched, which is the mode that visibly changes the
- * direction of travel; with Scaffold that means walking toward the block being aimed at.</p>
+ * <p>The keys are sampled against the camera and then snapped to the matching eight-key
+ * direction in the aim's frame, so the position moves where the keys point while the look
+ * packet carries the aim. Sneaking keeps vanilla's 0.3 speed scale. The fix runs when a
+ * module asks for a silent aim; with Only When Rotating off it also runs on a plain camera
+ * tick, where the result is the key direction the player already holds.</p>
  */
 public class MoveFix extends Module {
 
+    /** Per-request movement modes; a module that aims may pass one to SilentLook. */
     public static final String MODE_NONE = "None";
     public static final String MODE_SILENT = "Silent";
+    /** Legacy strict request; the module itself no longer offers a mode. */
     public static final String MODE_STRICT = "Strict";
+
+    private static final float SNEAK_SCALE = 0.3F;
 
     private static MoveFix instance;
 
-    private final ModeSetting modeSetting = new ModeSetting("Mode",
-            new String[]{MODE_NONE, MODE_SILENT, MODE_STRICT}, 1);
+    private final BooleanSetting onlyWhenRotatingSetting =
+            new BooleanSetting("Only When Rotating", true);
 
     public MoveFix() {
         super("MoveFix", Category.MOVEMENT);
-        settings.add(modeSetting);
+        settings.add(onlyWhenRotatingSetting);
         instance = this;
+        // Brutality ships this module on: silent aims must not steer the walk unless the
+        // player turns the fix off. A saved config still decides the state on later starts.
+        setEnabled(true);
     }
 
-    /** The walk stays on the camera, but the keys are turned into the aim's frame. */
+    /** The module toggle. A request without its own mode follows this. */
     public static boolean isSilent() {
-        return selected(MODE_SILENT);
+        return instance != null && instance.isEnabled();
     }
 
-    /** The walk itself follows the aim, with the keys untouched. */
+    /** The module has no Strict selection; only a per-request mode can ask for it. */
     public static boolean isStrict() {
-        return selected(MODE_STRICT);
+        return false;
     }
 
-    /** Whether {@link com.twocrit.util.SilentLook} should install a movement window. */
+    /** True while the fix is allowed to rewrite the sampled keys. */
     public static boolean isActive() {
-        return isSilent() || isStrict();
+        return isSilent();
     }
 
-    private static boolean selected(String mode) {
+    /** True when the fix also runs on a tick with no silent aim. */
+    public static boolean isAlwaysActive() {
         return instance != null && instance.isEnabled()
-                && mode.equals(instance.modeSetting.getValue());
+                && !instance.onlyWhenRotatingSetting.getValue();
     }
 
-    @Override
-    public String getTag() {
-        String mode = modeSetting.getValue();
-        return mode == null ? MODE_SILENT : mode;
+    /**
+     * Rewrites the sampled keys into the aim's frame.
+     *
+     * @param input     the movement input to rewrite
+     * @param cameraYaw the yaw the keys were sampled against
+     * @param aimYaw    the yaw the movement packet will carry
+     */
+    public static void correct(MovementInput input, float cameraYaw, float aimYaw) {
+        if (input == null || !isActive()) return;
+        if (input.moveForward == 0.0F && input.moveStrafe == 0.0F) return;
+
+        float movementYaw = movementYaw(cameraYaw, input.moveForward, input.moveStrafe);
+        float offset = MathHelper.wrapAngleTo180_float(movementYaw
+                - MathHelper.wrapAngleTo180_float(aimYaw) + 22.5F);
+        int index = (((int) (offset + 180.0F)) / 45) % 8;
+
+        float forward;
+        float strafe;
+        switch (index) {
+            case 0:
+                forward = -1.0F;
+                strafe = 0.0F;
+                break;
+            case 1:
+                forward = -1.0F;
+                strafe = 1.0F;
+                break;
+            case 2:
+                forward = 0.0F;
+                strafe = 1.0F;
+                break;
+            case 3:
+                forward = 1.0F;
+                strafe = 1.0F;
+                break;
+            case 4:
+                forward = 1.0F;
+                strafe = 0.0F;
+                break;
+            case 5:
+                forward = 1.0F;
+                strafe = -1.0F;
+                break;
+            case 6:
+                forward = 0.0F;
+                strafe = -1.0F;
+                break;
+            case 7:
+                forward = -1.0F;
+                strafe = -1.0F;
+                break;
+            default:
+                return;
+        }
+
+        if (input.sneak) {
+            forward *= SNEAK_SCALE;
+            strafe *= SNEAK_SCALE;
+        }
+        input.moveForward = forward;
+        input.moveStrafe = strafe;
+    }
+
+    /** World yaw of the key vector, from Brutality's computeFloat. */
+    private static float movementYaw(float yaw, float forward, float strafe) {
+        float result = yaw;
+        if (forward < 0.0F) result += 180.0F;
+        if (strafe != 0.0F) {
+            float factor = forward == 0.0F ? 1.0F : 0.5F * Math.signum(forward);
+            result += -90.0F * factor * Math.signum(strafe);
+        }
+        return MathHelper.wrapAngleTo180_float(result);
     }
 
     @Override

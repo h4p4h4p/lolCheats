@@ -51,15 +51,17 @@ import java.util.Random;
  * <p>Rise's KillAura does not keep one permanent block up. It runs a small state machine:
  * pre-block while the aura picks a target, attack, post-attack block, then a post-motion
  * block. Each mode changes one of those stages. Vanilla (re)blocks on the next tick without a
- * hit; Vanilla ReBlock one tick later; Grim swaps the held slot before the block; Old Intave
- * blocks with the client's use state and releases with a slot pair; Watchdog runs a timed
+ * hit; Vanilla ReBlock one tick later; Grim releases the block one tick before each attack
+ * window; Old Intave blocks with the client's use state across the hit; Watchdog runs a timed
  * block/release cycle with a movement hold. This module keeps that stage machine rather than
  * pulsing a block on a fixed timer.</p>
  *
- * <p>A block or release is written in the pre-motion half of the tick wherever the mode allows
- * it. A C08 or C07 sent after the tick's movement packet is a post block place / post block dig,
- * which Vulcan, Grim and Intave-style BadPackets checks report. No mode schedules a block after
- * movement; the ClientTick END stage only watches health for Smart Blink.</p>
+ * <p>Most modes write a block or release in the pre-motion half of the tick. NCP and Intave
+ * release before the hit and arm only after the movement packet, so the server sees C07, C02,
+ * C03, C08. Rise's PostMotionEvent fires after the C03, and its NCP mode takes the C08 from
+ * that event. Its Intave mode cancels the C03 and re-sends it between the release and the
+ * block; this module has no C03 interceptor, so Intave uses the same end-of-tick C08. The
+ * ClientTick END stage watches health for Smart Blink and sends both C08s.</p>
  *
  * <p>We keep our own additions as well: the standalone AutoBlock module, the target filters
  * and block range, the Blink pulse with its movement queue and HUD row, the Lag outbound hold,
@@ -74,17 +76,25 @@ import java.util.Random;
  * <ul>
  *   <li>None: nothing.</li>
  *   <li>Fake: the client use only; the server never sees a block.</li>
- *   <li>Vanilla: client use plus a C08 on ticks without a hit.</li>
- *   <li>Vanilla ReBlock: the same, one tick after the hit.</li>
+ *   <li>Vanilla: client use plus a repeated C08 on every tick without a hit.</li>
+ *   <li>Vanilla ReBlock: the same, only on the first tick after the hit.</li>
+ *   <li>NCP: release before the hit, then a C08 after the movement packet, like Rise's
+ *   PostMotionEvent.</li>
  *   <li>Lag: a short Vanilla block pulse; its release is held back by outbound lag.</li>
  *   <li>Rewound: a C08 after every attack, with no release before the hit.</li>
- *   <li>Legit: a short-range block held for two ticks before the hit is allowed.</li>
+ *   <li>Legit: a short-range block, rolled by chance, held for two ticks before the hit.</li>
  *   <li>Blink: a held C08 with C03 queued, released together with the queue flush.</li>
- *   <li>Grim: a slot pair before the block, released with C07.</li>
- *   <li>Old Intave: client use plus a C08, released with a slot pair before an attack.</li>
- *   <li>Watchdog: block on one tick, hold C03 and swap to a random slot on the next.</li>
- *   <li>Hypixel: hold the block, release for each attack, and re-block after the hit. An
- *   optional random C09 pair can precede the C07.</li>
+ *   <li>Grim: the block is released one tick before the attack window and re-armed after it,
+ *   so no attack or swing reaches the server while the sword use state is up.</li>
+ *   <li>Intave: release before the hit, then a C08 after the movement packet. Rise also cancels
+ *   and re-sends the C03 between the release and the block; this module does not have that
+ *   interceptor.</li>
+ *   <li>Old Intave: client use plus a C08, held across the attack.</li>
+ *   <li>Watchdog: block on one tick, hit on the next, then swap to a random slot and hold
+ *   C03 for a tick.</li>
+ *   <li>Hypixel: hold the block across hits and for the configured hold after the last threat.
+ *   An optional random slot change can precede a release; the visible slot returns on the next
+ *   tick.</li>
  * </ul>
  */
 public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
@@ -93,11 +103,13 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
     public static final String BLOCK_FAKE = "Fake";
     public static final String BLOCK_VANILLA = "Vanilla";
     public static final String BLOCK_VANILLA_REBLOCK = "Vanilla ReBlock";
+    public static final String BLOCK_NCP = "NCP";
     public static final String BLOCK_LAG = "Lag";
     public static final String BLOCK_REWOUND = "Rewound";
     public static final String BLOCK_LEGIT = "Legit";
     public static final String BLOCK_BLINK = "Blink";
     public static final String BLOCK_GRIM = "Grim";
+    public static final String BLOCK_INTAVE = "Intave";
     public static final String BLOCK_OLD_INTAVE = "Old Intave";
     public static final String BLOCK_WATCHDOG = "Watchdog";
     public static final String BLOCK_HYPIXEL = "Hypixel";
@@ -113,8 +125,9 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
 
     private final ModeSetting blockingModeSetting = new ModeSetting("Block Mode",
             new String[]{BLOCK_NONE, BLOCK_FAKE, BLOCK_VANILLA, BLOCK_VANILLA_REBLOCK,
-                    BLOCK_LAG, BLOCK_REWOUND, BLOCK_LEGIT, BLOCK_BLINK, BLOCK_GRIM,
-                    BLOCK_OLD_INTAVE, BLOCK_WATCHDOG, BLOCK_HYPIXEL}, 2);
+                    BLOCK_NCP, BLOCK_LAG, BLOCK_REWOUND, BLOCK_LEGIT, BLOCK_BLINK,
+                    BLOCK_GRIM, BLOCK_INTAVE, BLOCK_OLD_INTAVE, BLOCK_WATCHDOG,
+                    BLOCK_HYPIXEL}, 2);
     private final SliderSetting blockRangeSetting = new SliderSetting("Block Range", 6.0, 0.0, 8.0, 0.1);
     /** Restricts blocking to the aura's current target instead of any nearby threat. */
     private final BooleanSetting killAuraOnlySetting =
@@ -140,15 +153,25 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
     /** Hypixel: a random C09 pair before the C07 forces the server to drop the use state. */
     private final BooleanSetting hypixelSlotSwapSetting =
             new BooleanSetting("Random Slot Swap", false);
+    /** Ticks the Hypixel block stays up after the last threat or projectile. */
+    private final SliderSetting hypixelHoldSetting =
+            new SliderSetting("Hypixel Hold (ticks)", "Hypixel Hold", 10, 1, 40, 1);
+    /** Grim: ticks the aura may hit between two blocks. More ticks attack faster. */
+    private final SliderSetting grimWindowSetting =
+            new SliderSetting("Grim Attack Window (ticks)", "Grim Window", 3, 1, 6, 1);
+    /** Legit's chance to take a block window; 0 never blocks, 100 blocks every window. */
+    private final SliderSetting legitChanceSetting =
+            new SliderSetting("Legit Chance (%)", "Legit Chance", 100, 0, 100, 5);
 
     private final Minecraft mc = Minecraft.getMinecraft();
 
     /** The server has an outstanding C08 that this module still owns. */
     private boolean serverBlocking;
+    /** Visible slot the live C08 was sent for; a slot change drops the server's use state. */
+    private int blockSlot = -1;
     /** The module started the client's sword use, so it may stop it again. */
     private boolean clientBlockActive;
     private ItemStack clientBlockStack;
-    private int clientBlockSlot = -1;
     /** Mode that started the current block, for a clean release on a mode change. */
     private String activeMode;
     private String lastMode;
@@ -156,6 +179,9 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
     private int blockTicks;
     /** Legit mode's guard time after a block starts. */
     private int legitBlockTicks;
+    /** Legit's roll for the current block window; one roll per window, not per tick. */
+    private boolean legitBlocking;
+    private boolean legitRolled;
     /** Rise's hitTicks: ticks since the last attack. */
     private int ticksSinceAttack;
     /** Legit and the Watchdog cycles can gate the aura's next click. */
@@ -164,8 +190,18 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
     private boolean cycleHoldActive;
     /** A random Watchdog slot was sent and must be restored on release. */
     private boolean randomSlotSent;
+    /** Client tick of the last C07 or C08, so an attack can be held out of that tick. */
+    private int lastBlockPacketTick = -1;
     /** Client tick of the last C08, so one tick cannot send two block interactions. */
-    private volatile int lastBlockPacketTick = -1;
+    private int lastC08Tick = -1;
+    /** Client tick of the last C09, so one tick cannot send two slot changes. */
+    private int slotPacketTick = -1;
+    /** Slot change that had to wait for a tick of its own, or -1. */
+    private int deferredSlot = -1;
+    /** Client tick of the last attack, so a C08 cannot follow it in the same tick. */
+    private int lastAttackTick = -1;
+    /** Hypixel's random slot, restored on the next tick. */
+    private int hypixelSlotRestore = -1;
     /** True while the use key is held down only because On Mouse Down is off. */
     private boolean spoofingUseKey;
     private int spoofedUseKeyCode;
@@ -182,6 +218,8 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
     private int hypixelCombatTicks;
     /** Last visible slot used by Rewound, so a slot change re-arms its C08. */
     private int rewoundSlot = -1;
+    /** Grim: open ticks left in the window after a release, when hits may go out. */
+    private int grimOpenTicksLeft;
     /** The player entity the stored tick counters belong to. */
     private EntityPlayerSP lastPlayer;
 
@@ -214,6 +252,9 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         settings.add(lagDurationSetting);
         settings.add(holdRightClickSetting);
         settings.add(hypixelSlotSwapSetting);
+        settings.add(hypixelHoldSetting);
+        settings.add(grimWindowSetting);
+        settings.add(legitChanceSetting);
         lastMode = blockingMode();
         MinecraftForge.EVENT_BUS.register(this);
         PacketHoldCoordinator.register("AutoBlock.lag", PacketHoldCoordinator.Direction.OUTBOUND, 95, this);
@@ -232,6 +273,9 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
     @SubscribeEvent(priority = EventPriority.HIGH)
     public void onTick(TickEvent.ClientTickEvent event) {
         if (event.phase == TickEvent.Phase.START) {
+            // A restore that lost the slot-packet race runs here, so it still reaches the server
+            // after the module is switched off.
+            flushDeferredSlot();
             onStartTick();
         } else {
             onEndTick();
@@ -250,6 +294,15 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
             if (lastPlayer != null) resetBlockState();
             lastPlayer = player;
             lastMode = blockingMode();
+            lastC08Tick = -1;
+        }
+
+        // A hotbar change drops the server's use state without sending a release, so a block
+        // armed for another slot is already gone. Do not hold the stale flag; the next arm
+        // sends a fresh C08 for the new slot.
+        if (serverBlocking && blockSlot >= 0 && blockSlot != player.inventory.currentItem) {
+            serverBlocking = false;
+            blockSlot = -1;
         }
 
         if (ticksSinceAttack < 1000) ticksSinceAttack++;
@@ -296,8 +349,9 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
     }
 
     /**
-     * End half of the tick. Every mode arms its block in the pre-motion pass so the C08 never
-     * trails the tick's C03; this pass only watches health for Smart Blink.
+     * End half of the tick. Most modes arm their block in the pre-motion pass. NCP and Intave
+     * need the block after the movement packet, so their C08 goes here. This pass also watches
+     * health for Smart Blink.
      */
     private void onEndTick() {
         if (!isEnabled()) return;
@@ -307,6 +361,20 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
             return;
         }
         updateBlinkHealth(player.ticksExisted);
+        String mode = blockingMode();
+        if ((BLOCK_NCP.equals(mode) || BLOCK_INTAVE.equals(mode)) && !serverBlocking
+                && autoBlockWanted() && armEndTickBlock()) {
+            serverBlocking = true;
+        }
+    }
+
+    /**
+     * NCP's and Intave's C08 has to follow this tick's C03, so it goes out at the end of the
+     * tick. Rise's NCP takes this packet from PostMotionEvent, which fires after the C03.
+     */
+    private boolean armEndTickBlock() {
+        ItemStack held = heldSword();
+        return held != null && sendBlockPacket(held);
     }
 
     /**
@@ -322,31 +390,26 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         if (player == null || mc.theWorld == null || mc.currentScreen != null || player.isDead) {
             return;
         }
-        String mode = blockingMode();
-        if (BLOCK_BLINK.equals(mode) || BLOCK_NONE.equals(mode)
-                || BLOCK_LAG.equals(mode) || BLOCK_REWOUND.equals(mode)
-                || BLOCK_HYPIXEL.equals(mode)) return;
-        if (!autoBlockWanted()) return;
-        postAttackBlock(mode, blockThreat());
+        runPostAttackStage();
     }
 
     private void preBlock(String mode, EntityLivingBase threat) {
         switch (mode) {
-            case BLOCK_GRIM:
-                // A slot pair before the block masks the C08 as a slot change. The pair makes
-                // vanilla drop the use state server-side, so the block below starts a fresh
-                // use even though the flag was still set.
-                sendSlotSwap();
-                serverBlocking = false;
-                block(false, false);
+            case BLOCK_NCP:
+            case BLOCK_INTAVE:
+                // Both modes hit with the sword released and re-arm after the C03.
+                unblock();
                 attackAllowed = true;
+                return;
+            case BLOCK_GRIM:
+                preGrim();
                 return;
             case BLOCK_OLD_INTAVE:
                 // The client use state is the point of this mode: a hit thrown while the
                 // client is not using the sword reads as an instant attack. The server block
-                // has to be up too, or the pre-attack slot release has nothing to release.
+                // is held across that hit instead of being released before it.
                 ensureClientBlock();
-                block(false, false);
+                block();
                 attackAllowed = true;
                 return;
             case BLOCK_LEGIT:
@@ -370,48 +433,119 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
     }
 
     /**
-     * Rise's postAttackBlock, run before movement: Vanilla only blocks on ticks without a hit
-     * and Vanilla ReBlock one tick later.
+     * Rise's postAttackBlock, run before the movement packet. Vanilla re-sends a C08 on every
+     * tick without a hit; Vanilla ReBlock re-sends only on the first tick after the hit.
      */
-    private void postAttackBlock(String mode, EntityLivingBase threat) {
+    private void postAttackBlock(String mode) {
         switch (mode) {
             case BLOCK_VANILLA:
-                if (ticksSinceAttack != 0) block(false, true);
+                if (ticksSinceAttack != 0) reinforceBlock();
                 return;
             case BLOCK_VANILLA_REBLOCK:
-                if (ticksSinceAttack == 1) block(false, true);
+                if (ticksSinceAttack == 1) reinforceBlock();
                 return;
             default:
         }
     }
 
-    /** Legit: press into a block only in Rise's short range/hit window, then allow the hit. */
-    private void preLegit(EntityLivingBase threat) {
-        EntityPlayerSP player = mc.thePlayer;
-        ItemStack held = player.getHeldItem();
-        if (held == null || !(held.getItem() instanceof ItemSword)) {
+    /**
+     * Grim: the server must not hold the sword use state when the hit and its swing arrive.
+     * MultiActionsA flags an attack while the use state is up and MultiActionsE the swing that
+     * comes with it. PacketOrderI flags a C07 in the attack's own tick, so the release needs a
+     * tick of its own. The cycle is therefore: hold the block, release it, then leave the block
+     * down for the configured attack window, and arm a fresh C08 after that.
+     */
+    private void preGrim() {
+        // The open window: last tick's C07 and its C03 already cleared the server's use state,
+        // so a C02 and its C0A cannot join a live use. Arm nothing here.
+        if (grimOpenTicksLeft > 0) {
+            grimOpenTicksLeft--;
             attackAllowed = true;
             return;
         }
 
-        boolean shouldBlock = hitDistance(threat) < 3.0D && ticksSinceAttack <= 5;
-        if (shouldBlock) {
-            ensureClientBlock();
-            if (!serverBlocking) block(false, true);
-            legitBlockTicks++;
-            attackAllowed = legitBlockTicks >= 2;
-        } else {
+        // A live block cannot take a hit. Release it now; the window opens on the next tick.
+        if (serverBlocking) {
+            unblock();
+            grimOpenTicksLeft = grimWindowTicks();
+            attackAllowed = false;
+            return;
+        }
+
+        block();
+        attackAllowed = false;
+    }
+
+    /** The configured Grim attack window, one to six ticks. */
+    private int grimWindowTicks() {
+        return Math.max(1, Math.min(6, (int) Math.round(grimWindowSetting.getValue())));
+    }
+
+    /**
+     * Legit: press into a block only in Rise's short range/hit window, and only when the
+     * window's single chance roll succeeds. The hit is allowed after two ticks of a real block.
+     */
+    private void preLegit(EntityLivingBase threat) {
+        EntityPlayerSP player = mc.thePlayer;
+        if (player == null) {
+            attackAllowed = true;
+            return;
+        }
+        ItemStack held = player.getHeldItem();
+        if (held == null || !(held.getItem() instanceof ItemSword)) {
+            stopLegitBlock();
+            attackAllowed = true;
+            return;
+        }
+
+        // Rise's window: short range, just after a hit, and at least five ticks after damage.
+        // The hurt timer stops the block from looking like a NoSlow bypass on knockback.
+        boolean shouldBlock = hitDistance(threat) < 3.0D && ticksSinceAttack <= 5
+                && player.hurtTime <= 5;
+        if (!shouldBlock) {
+            stopLegitBlock();
+            attackAllowed = true;
+            return;
+        }
+
+        if (!legitRolled) {
+            legitRolled = true;
+            legitBlocking = rollChance(legitChanceSetting.getValue());
+        }
+        if (!legitBlocking) {
             releaseClientBlock();
-            unblock(false);
+            unblock();
             legitBlockTicks = 0;
             attackAllowed = true;
+            return;
         }
+
+        ensureClientBlock();
+        if (!serverBlocking) block();
+        if (serverBlocking) legitBlockTicks++;
+        attackAllowed = legitBlockTicks >= 2;
+    }
+
+    /** Ends a Legit window and starts a fresh roll for the next one. */
+    private void stopLegitBlock() {
+        releaseClientBlock();
+        unblock();
+        legitBlockTicks = 0;
+        legitBlocking = false;
+        legitRolled = false;
+    }
+
+    /** One roll for a Legit block window; 0 never blocks and 100 always does. */
+    private static boolean rollChance(double chance) {
+        if (chance <= 0.0D) return false;
+        if (chance >= 100.0D) return true;
+        return Math.random() * 100.0D < chance;
     }
 
     /** Rewound: keep a C08 on the server, and re-send it after every attack. */
     private void preRewound() {
         if (isMiningBlock()) {
-            unblock(false);
+            unblock();
             attackAllowed = true;
             return;
         }
@@ -426,38 +560,50 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         if (rewoundSlot >= 0 && rewoundSlot != slot) serverBlocking = false;
         rewoundSlot = slot;
         // No release before the hit: the block stays up through the attack, then a fresh
-        // C08 follows on the first tick after it.
+        // C08 follows on the first tick after it. A C08 sent this tick gates the attack.
         if (!serverBlocking || ticksSinceAttack == 1) {
-            sendBlockPacket(held, true);
-            serverBlocking = true;
+            if (sendBlockPacket(held)) serverBlocking = true;
         }
         attackAllowed = true;
     }
 
-    /** Watchdog: block every other tick and swap to a random slot on the held tick. */
+    /**
+     * Watchdog: block, hit on the next tick, then swap to a random slot and hold C03 for one
+     * tick. The hit needs a tick without a C08 or C07, so the block tick and the slot tick
+     * both hold it. The held slot is put back before the C08, or the block would arm with the
+     * random slot and the server would not see the sword.
+     */
     private void preWatchdog() {
         if (isMiningBlock()) {
             blockTicks = 0;
-            unblock(false);
+            unblock();
             endCycleHold();
             attackAllowed = true;
             return;
         }
 
         blockTicks++;
-        if (blockTicks >= 3) blockTicks = 1;
-        if (blockTicks == 1) {
-            endCycleHold();
-            block(false, true);
-        } else if (blockTicks == 2) {
-            beginCycleHold();
-            if (mc.thePlayer.ticksExisted % 2 == 0) sendRandomSlot();
+        if (blockTicks >= 4) blockTicks = 1;
+        switch (blockTicks) {
+            case 1:
+                restoreServerSlot();
+                endCycleHold();
+                block();
+                attackAllowed = false;
+                return;
+            case 2:
+                attackAllowed = true;
+                return;
+            default:
+                beginCycleHold();
+                if (mc.thePlayer.ticksExisted % 2 == 0) sendRandomSlot();
+                attackAllowed = false;
         }
-        attackAllowed = blockTicks >= 2;
     }
 
-    /** Hypixel: hold the block, drop it for the hit, then put it back after the C02. */
+    /** Hypixel: hold the block across hits; the optional random slot swap releases it. */
     private void preHypixel(EntityLivingBase threat) {
+        restoreHypixelSlot();
         if (isMiningBlock() || blockRangeSetting.getValue() <= 0.0D) {
             releaseHypixelBlock();
             hypixelCombatTicks = 0;
@@ -465,11 +611,11 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
             return;
         }
 
-        KillAura aura = KillAura.instance();
-        boolean auraTarget = aura != null && aura.isEnabled() && aura.getTarget() != null;
-        boolean combat = threat != null || auraTarget || hasProjectileThreat();
+        // blockThreat() already applies Block Range and Only when KillAura Target. An aura
+        // target outside that filter must not keep the block up.
+        boolean combat = threat != null || hasProjectileThreat();
         if (combat) {
-            hypixelCombatTicks = 10;
+            hypixelCombatTicks = hypixelHoldTicks();
         } else if (hypixelCombatTicks > 0) {
             hypixelCombatTicks--;
         }
@@ -480,8 +626,13 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
             return;
         }
         ensureClientBlock();
-        block(false, false);
+        block();
         attackAllowed = true;
+    }
+
+    /** The configured post-combat hold, one to forty ticks. */
+    private int hypixelHoldTicks() {
+        return Math.max(1, Math.min(40, (int) Math.round(hypixelHoldSetting.getValue())));
     }
 
     private boolean hypixelWanted() {
@@ -499,12 +650,12 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
     private void releaseHypixelBlock() {
         if (serverBlocking && hypixelSlotSwapSetting.getValue()) sendHypixelSlotSwap();
         releaseClientBlock();
-        unblock(false);
+        unblock();
     }
 
     /**
-     * Sends a random C09 and then the current slot before the C07. Myau uses this pair to
-     * force the server-side use state to drop before the release packet.
+     * Changes to a random slot before the C07 so the server drops the use state. The visible
+     * slot comes back on the next tick: two C09 packets in one tick are a BadPackets flag.
      */
     private void sendHypixelSlotSwap() {
         EntityPlayerSP player = mc.thePlayer;
@@ -513,8 +664,17 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         if (current < 0 || current > 8) return;
         int random = randomDifferentSlot(current);
         if (random < 0) return;
+        // The swap may have to wait a tick for its own C09. The restore still has to come
+        // back, so record it before the send.
+        hypixelSlotRestore = current;
         sendSlotPacket(random);
-        sendSlotPacket(current);
+    }
+
+    private void restoreHypixelSlot() {
+        if (hypixelSlotRestore < 0) return;
+        int slot = hypixelSlotRestore;
+        hypixelSlotRestore = -1;
+        sendSlotPacket(slot);
     }
 
     /** Incoming arrows and throwables that move toward the player. */
@@ -606,7 +766,7 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
 
     private void startLagBlock(int tick) {
         ensureClientBlock();
-        block(false, false);
+        block();
         lagBlockActive = clientBlockActive || serverBlocking;
         lagBlockStartedTick = tick;
     }
@@ -614,7 +774,7 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
     private void stopLagBlock() {
         lagBlockActive = false;
         releaseClientBlock();
-        unblock(false);
+        unblock();
     }
 
     private boolean shouldStartLag() {
@@ -668,13 +828,6 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         if (player == null) return;
         ItemStack held = player.getHeldItem();
         if (held == null || !(held.getItem() instanceof ItemSword)) return;
-        // A held-item change cancels the server's use state. Re-arm so the caller can send
-        // a fresh C08 for the new slot instead of trusting the old block flag.
-        int slot = player.inventory.currentItem;
-        if (clientBlockActive && clientBlockSlot >= 0 && clientBlockSlot != slot) {
-            serverBlocking = false;
-        }
-        clientBlockSlot = slot;
         // Vanilla can drop the use state on a key release or a screen change. Reassert it
         // while the mode still owns the block instead of leaving a stale active flag.
         if (clientBlockActive && clientBlockStack == held && player.isUsingItem()) return;
@@ -694,7 +847,6 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         }
         clientBlockActive = false;
         clientBlockStack = null;
-        clientBlockSlot = -1;
         EntityPlayerSP player = mc.thePlayer;
         if (player != null) {
             ItemStack using = player.getItemInUse();
@@ -745,28 +897,19 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         }
     }
 
-    /** Send a C09 to a different hotbar slot and back, Rise's Grim/Watchdog mask. */
-    private void sendSlotSwap() {
-        EntityPlayerSP player = mc.thePlayer;
-        if (player == null || mc.getNetHandler() == null) return;
-        int current = player.inventory.currentItem;
-        if (current < 0 || current > 8) return;
-        int alternate = (current % 8) + 1;
-        sendSlotPacket(alternate);
-        sendSlotPacket(current);
-    }
-
     /** Rise's Watchdog random slot, restored to the real slot when the mode releases. */
     private void sendRandomSlot() {
         EntityPlayerSP player = mc.thePlayer;
         if (player == null) return;
         int slot = randomDifferentSlot(player.inventory.currentItem);
         if (slot < 0) return;
-        sendSlotPacket(slot);
+        // The change may wait a tick for its own C09, but the visible slot still has to come
+        // back, so mark the restore before the send.
+        randomSlotSent = true;
         // The slot change makes vanilla drop the server's use state, so the next block has
         // to start a fresh C08 instead of being suppressed by the old block flag.
         serverBlocking = false;
-        randomSlotSent = true;
+        sendSlotPacket(slot);
     }
 
     private void restoreServerSlot() {
@@ -792,13 +935,34 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         return -1;
     }
 
-    /** Sends a C09 only when it changes the server's slot, keeping the tracker in step. */
-    private void sendSlotPacket(int slot) {
+    /**
+     * Sends a C09 only when it changes the server's slot, keeping the tracker in step. A second
+     * slot change in one tick is a BadPackets pair, so it waits for the next tick instead.
+     *
+     * @return true when the packet went out now
+     */
+    private boolean sendSlotPacket(int slot) {
         EntityPlayerSP player = mc.thePlayer;
-        if (player == null || mc.getNetHandler() == null || slot < 0 || slot > 8) return;
-        if (InventoryStateTracker.serverSlot() == slot) return;
+        if (player == null || mc.getNetHandler() == null || slot < 0 || slot > 8) return false;
+        if (InventoryStateTracker.serverSlot() == slot) return false;
+        int tick = player.ticksExisted;
+        if (tick == slotPacketTick) {
+            deferredSlot = slot;
+            return false;
+        }
+        slotPacketTick = tick;
+        deferredSlot = -1;
         InventoryStateTracker.noteSlot(slot);
         mc.getNetHandler().addToSendQueue(new C09PacketHeldItemChange(slot));
+        return true;
+    }
+
+    /** Sends a slot change that had to wait for a tick of its own. */
+    private void flushDeferredSlot() {
+        if (deferredSlot < 0) return;
+        int slot = deferredSlot;
+        deferredSlot = -1;
+        sendSlotPacket(slot);
     }
 
     /**
@@ -811,16 +975,36 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
                 || block.blinkBlockActive);
     }
 
-    /** Lets the Legit and Watchdog cycles hold the aura's next click. */
+    /**
+     * Holds the aura's next click for a mode cycle, and keeps a hit out of the same tick as a
+     * C08 or C07. A use or release and an attack in one tick is Grim PacketOrderI.
+     */
     public static boolean canKillAuraAttack() {
         AutoBlock block = instance;
-        return block == null || !block.isEnabled() || block.attackAllowed;
+        if (block == null || !block.isEnabled()) return true;
+        if (!block.attackAllowed) return false;
+        // A held C03 leaves the previous tick's use state open on the server. An attack now
+        // would join that use packet, which is PacketOrderI.
+        if (block.blinkBlockActive || block.cycleHoldActive || block.lagHolding) return false;
+        // NCP and Intave release before the hit on purpose; their whole packet order is a
+        // C07 followed by the attack and a fresh C08.
+        if (BLOCK_NCP.equals(block.blockingMode()) || BLOCK_INTAVE.equals(block.blockingMode())) {
+            return true;
+        }
+        if (mcPlayerTick() < 0) return true;
+        return block.lastBlockPacketTick != mcPlayerTick();
+    }
+
+    private static int mcPlayerTick() {
+        Minecraft client = Minecraft.getMinecraft();
+        return client.thePlayer == null ? -1 : client.thePlayer.ticksExisted;
     }
 
     /**
-     * Releases the server-side block before KillAura queues its attack packet for the modes
-     * that need a clean attack order. Rewound keeps the block up on purpose. The post-attack
-     * stage puts the other modes' blocks back before movement.
+     * Bookkeeping only. A C07 or a slot change here would share the attack's tick, which is
+     * exactly the invalid use/release/attack order PacketOrderI reports. A mode that blocks
+     * across the hit keeps its C08 from the earlier tick; Grim mode already released and left
+     * the tick open.
      */
     public static void beforeKillAuraAttack() {
         AutoBlock block = instance;
@@ -829,45 +1013,13 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
 
     private void prepareForAttack() {
         ticksSinceAttack = 0;
-        if (blinkBlockActive) stopBlinkBlock();
-
-        String mode = blockingMode();
-        switch (mode) {
-            case BLOCK_REWOUND:
-                // Keep the server block up through the hit. The next pre-motion pass sends
-                // the fresh C08 that gives this mode its name.
-                return;
-            case BLOCK_LAG:
-                // A held C07 would delay the attack. Flush the lag, then release the block.
-                releaseLag();
-                stopLagBlock();
-                return;
-            case BLOCK_HYPIXEL:
-                releaseHypixelBlock();
-                return;
-            case BLOCK_OLD_INTAVE:
-                // This target reads a C07 immediately before a C02 as an invalid order. A
-                // slot pair drops the server's use state the same way a held-item change
-                // does, without the release packet.
-                releaseViaSlotSwap();
-                return;
-            case BLOCK_VANILLA:
-            case BLOCK_VANILLA_REBLOCK:
-            case BLOCK_LEGIT:
-                unblock(false);
-                return;
-            default:
-                // The cycle modes have no pre-attack stage of their own. A C02 with the
-                // server's use item still up is an invalid attack order, so release here and
-                // let the next pre-motion cycle re-block.
-                unblock(false);
-        }
     }
 
     /**
      * The post-attack stage, called by KillAura after its click decision and again by the late
-     * start pass when KillAura is off. Both calls are pre-motion; only the Vanilla pair blocks
-     * here.
+     * start pass when KillAura is off. Both calls are pre-motion. For the modes handled here, a
+     * C08 waits for the next tick when this tick already attacked. NCP and Intave send their C08
+     * from the end-tick pass instead, after the C03.
      */
     public static void afterKillAuraTick() {
         AutoBlock block = instance;
@@ -879,70 +1031,75 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         String mode = blockingMode();
         if (BLOCK_BLINK.equals(mode) || BLOCK_NONE.equals(mode)
                 || BLOCK_LAG.equals(mode) || BLOCK_REWOUND.equals(mode)
-                || BLOCK_HYPIXEL.equals(mode)) return;
-        EntityLivingBase threat = blockThreat();
-        if (!autoBlockWanted(threat)) return;
-        postAttackBlock(mode, threat);
+                || BLOCK_HYPIXEL.equals(mode) || BLOCK_INTAVE.equals(mode)
+                || BLOCK_NCP.equals(mode)) return;
+        if (!autoBlockWanted()) return;
+        postAttackBlock(mode);
     }
 
     /**
-     * Forge fires this from PlayerControllerMP.attackEntity after the C02 has been queued, so
-     * there is no pre-attack release to do here. KillAura's beforeKillAuraAttack hook owns the
-     * release that must precede its click; this records the hit for the post stages, and
-     * Hypixel puts its block back after the attack packet.
+     * Forge fires this from PlayerControllerMP.attackEntity after the C02 has been queued.
+     * This records the hit so a C08 or C07 cannot join it in the same tick; the next pre-motion
+     * pass picks the block for the next tick.
      */
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void onAttackEntity(AttackEntityEvent event) {
         if (!isEnabled() || event.entityPlayer != mc.thePlayer) return;
-        // A C07 here would trail the C02; it is not a legal substitute for a pre-attack
-        // release. Keep the stage bookkeeping only.
+        // A C08 after this tick's C02 is a use-after-attack order. Keep any re-block for the
+        // next tick; sendBlockPacket also checks this tick.
+        lastAttackTick = event.entityPlayer.ticksExisted;
         ticksSinceAttack = 0;
-        // Hypixel puts the block back after the attack packet, before this tick's movement.
-        if (BLOCK_HYPIXEL.equals(blockingMode()) && hypixelCombatTicks > 0 && hypixelWanted()) {
-            ensureClientBlock();
-            block(false, false);
-        }
     }
 
-    private void block(boolean check, boolean interact) {
-        // The interact half of Rise's block() only exists to right-click an entity on the
-        // client's mouse-over. We keep the parameter so the call sites match the source, but
-        // do not place or use another item while blocking.
-        // A live server block is already a use item. Another C08 without a release first is a
-        // duplicate block-place packet, which is what the BadPackets checks report, so any
-        // live block wins regardless of the caller's check flag.
+    /**
+     * Arms the server block with a C08. A live block is already a use item, so a normal arm
+     * sends nothing. Vanilla and Vanilla ReBlock use {@link #reinforceBlock()} when they need
+     * the repeated C08 those modes are built on.
+     */
+    private void block() {
         if (serverBlocking) return;
-        ItemStack held = mc.thePlayer == null ? null : mc.thePlayer.getHeldItem();
-        if (held == null || !(held.getItem() instanceof ItemSword)) return;
-        if (sendBlockPacket(held, false)) serverBlocking = true;
+        ItemStack held = heldSword();
+        if (held != null && sendBlockPacket(held)) serverBlocking = true;
     }
 
-    private void unblock(boolean swingCheck) {
-        if (swingCheck && mc.thePlayer != null && mc.thePlayer.isSwingInProgress) return;
+    /** Re-sends the C08 while the block is already up, for Vanilla's repeated use. */
+    private void reinforceBlock() {
+        ItemStack held = heldSword();
+        if (held != null && sendBlockPacket(held)) serverBlocking = true;
+    }
+
+    private ItemStack heldSword() {
+        EntityPlayerSP player = mc.thePlayer;
+        ItemStack held = player == null ? null : player.getHeldItem();
+        return held != null && held.getItem() instanceof ItemSword ? held : null;
+    }
+
+    /** Releases the server block, if this module owns one. */
+    private void unblock() {
         if (!serverBlocking) return;
         sendReleasePacket();
         serverBlocking = false;
     }
 
-    /**
-     * Drops the server's use state with a slot pair instead of C07. Old Intave treats a
-     * release immediately before an attack as an invalid order, while a held item change
-     * cancels the use on the server just as well.
-     */
-    private void releaseViaSlotSwap() {
-        if (!serverBlocking) return;
-        sendSlotSwap();
-        serverBlocking = false;
-    }
-
-    private boolean sendBlockPacket(ItemStack stack, boolean force) {
+    private boolean sendBlockPacket(ItemStack stack) {
         if (mc.getNetHandler() == null || mc.thePlayer == null) return false;
         int tick = mc.thePlayer.ticksExisted;
-        if (!force && tick == lastBlockPacketTick) return false;
+        boolean ncpFamily = BLOCK_NCP.equals(blockingMode()) || BLOCK_INTAVE.equals(blockingMode());
+        // Grim PacketOrderJ flags a use item after an attack with no interaction between.
+        // NCP and Intave release and re-arm around the hit, so they allow the same-tick arm.
+        if (!ncpFamily && tick == lastAttackTick) return false;
+        // A C07 in the same tick normally owns the use state. NCP and Intave need the fresh
+        // C08 after their release.
+        if (!ncpFamily && tick == lastBlockPacketTick) return false;
+        // One C08 per tick, even for a forced re-arm. Two in one tick is the post-block-place
+        // BadPackets streak.
+        if (tick == lastC08Tick) return false;
+        lastC08Tick = tick;
         lastBlockPacketTick = tick;
+        // Every C08, including Rewound's re-arm after a hit, records the slot it was sent for.
+        blockSlot = mc.thePlayer.inventory.currentItem;
         mc.getNetHandler().addToSendQueue(new C08PacketPlayerBlockPlacement(stack));
         return true;
-
     }
 
     /**
@@ -950,6 +1107,12 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
      * own movement packet; a queued C07 could be overtaken by those writes.
      */
     private void sendReleasePacket() {
+        blockSlot = -1;
+        if (mc.thePlayer != null) {
+            // A C08 in the same tick as this C07 is a place/use while releasing, which Grim
+            // PacketOrderI reports. The tick also gates the next attack for the same reason.
+            lastBlockPacketTick = mc.thePlayer.ticksExisted;
+        }
         com.twocrit.util.PacketBus.send(new C07PacketPlayerDigging(
                 C07PacketPlayerDigging.Action.RELEASE_USE_ITEM, BlockPos.ORIGIN, EnumFacing.DOWN));
     }
@@ -969,14 +1132,20 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         lagNextBlockTick = 0;
         hypixelCombatTicks = 0;
         rewoundSlot = -1;
+        grimOpenTicksLeft = 0;
+        // Release first, then put the slots back. A C09 before the C07 would drop the server's
+        // use state on its own and leave the release with nothing to release.
         if (serverBlocking) sendReleasePacket();
         serverBlocking = false;
         releaseClientBlock();
         endCycleHold();
+        restoreHypixelSlot();
         restoreServerSlot();
         activeMode = null;
         blockTicks = 0;
         legitBlockTicks = 0;
+        legitBlocking = false;
+        legitRolled = false;
         attackAllowed = true;
         // A pulse that just stopped flushed its held C03s. Do not put a fresh C08 behind them
         // in the same tick; the next pre-motion pass arms the new mode's block.
@@ -996,6 +1165,9 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         if (held == null || !(held.getItem() instanceof ItemSword)) return false;
         // Do not block over food, a potion or a bow the player is using.
         if (usingOtherItem()) return false;
+        // A live sword use while a block is being dug or broken is a digging-while-using
+        // order. Stop blocking for the dig, like the vanilla client does.
+        if (isMiningBlock()) return false;
         return threat != null;
     }
 
@@ -1062,7 +1234,7 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         if (!BlinkBlockQueue.beginHold()) return;
 
         blinkBlockHoldTicks = blinkHoldTicks(threat);
-        if (!sendBlockPacket(held, false)) {
+        if (!sendBlockPacket(held)) {
             // A C08 already went out this tick; leave the pulse off and retry next tick.
             BlinkBlockQueue.stopHolding();
             BlinkBlockQueue.flush();
@@ -1155,14 +1327,27 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
     }
 
     /**
-     * Releases the block before a manual left-click's C02. Forge's AttackEntityEvent fires
-     * after the C02 has already been queued, so this event is the last point where the
-     * release can still precede the attack.
+     * Marks a manual left click so no C08 joins its C02, and releases the block before a click
+     * that starts a dig. Forge's AttackEntityEvent fires after the C02 is queued, so this input
+     * event is the last point before vanilla's own packet.
      */
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void onAttackMouse(MouseEvent event) {
         if (!isEnabled() || event.button != 0 || !event.buttonstate) return;
         if (mc.currentScreen != null || mc.thePlayer == null || !isBlocking()) return;
+        // A block under the cursor means a dig starts with this click. Release before it, so
+        // the dig packet never joins the server's use state. A release in the attack's own
+        // tick is Grim PacketOrderI, so that tick leaves it to the mode pass.
+        if (mc.objectMouseOver != null
+                && mc.objectMouseOver.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK) {
+            if (mc.thePlayer.ticksExisted != lastAttackTick) {
+                releaseClientBlock();
+                unblock();
+            }
+            return;
+        }
+        // The C02 follows this input event. Do not add a C08 after it in this tick.
+        lastAttackTick = mc.thePlayer.ticksExisted;
         prepareForAttack();
     }
 
@@ -1288,8 +1473,15 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
                 || setting == lagDurationSetting) {
             return BLOCK_LAG.equals(blockingMode());
         }
-        if (setting == holdRightClickSetting || setting == hypixelSlotSwapSetting) {
+        if (setting == holdRightClickSetting || setting == hypixelSlotSwapSetting
+                || setting == hypixelHoldSetting) {
             return BLOCK_HYPIXEL.equals(blockingMode());
+        }
+        if (setting == grimWindowSetting) {
+            return BLOCK_GRIM.equals(blockingMode());
+        }
+        if (setting == legitChanceSetting) {
+            return BLOCK_LEGIT.equals(blockingMode());
         }
         if (setting == onMouseDownSetting) {
             return !BLOCK_HYPIXEL.equals(blockingMode());
@@ -1309,6 +1501,15 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         lagNextBlockTick = 0;
         hypixelCombatTicks = 0;
         rewoundSlot = -1;
+        grimOpenTicksLeft = 0;
+        hypixelSlotRestore = -1;
+        lastAttackTick = -1;
+        slotPacketTick = -1;
+        deferredSlot = -1;
+        lastBlockPacketTick = -1;
+        lastC08Tick = -1;
+        legitBlocking = false;
+        legitRolled = false;
         discardLag();
         lastMode = blockingMode();
     }
@@ -1324,8 +1525,13 @@ public class AutoBlock extends Module implements PacketHoldCoordinator.Holder {
         lagBlockActive = false;
         hypixelCombatTicks = 0;
         rewoundSlot = -1;
+        hypixelSlotRestore = -1;
+        lastAttackTick = -1;
+        lastC08Tick = -1;
         lastPlayer = null;
         lastMode = null;
+        legitBlocking = false;
+        legitRolled = false;
         attackAllowed = true;
     }
 }

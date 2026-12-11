@@ -16,15 +16,15 @@ import java.awt.image.BufferedImage;
 import java.io.InputStream;
 
 /**
- * Small cached-glyph renderer for the bundled Lucida Console face.
+ * Small cached-glyph renderer for the bundled Inter Medium face.
  *
  * <p>The face is rasterised once into a 16 by 16 cell atlas at startup. Every later draw is
  * one textured quad per character, with no per-frame image work. Widths come from the cached
  * metrics, so layout code does not need to know which face is active.</p>
  */
-public final class LucidaFont {
+public final class InterFont {
 
-    private static final String RESOURCE = "/assets/twocrit/font/lucon.ttf";
+    private static final String RESOURCE = "/assets/twocrit/font/Inter-Medium.ttf";
     private static final int FIRST = 0;
     private static final int LAST = 255;
     private static final int COLUMNS = 16;
@@ -45,7 +45,7 @@ public final class LucidaFont {
         load();
     }
 
-    private LucidaFont() {
+    private InterFont() {
     }
 
     /** True when the bundled face is readable; callers fall back to Minecraft's font otherwise. */
@@ -151,7 +151,7 @@ public final class LucidaFont {
     }
 
     private static void load() {
-        try (InputStream input = LucidaFont.class.getResourceAsStream(RESOURCE)) {
+        try (InputStream input = InterFont.class.getResourceAsStream(RESOURCE)) {
             if (input == null) return;
             Font base = Font.createFont(Font.TRUETYPE_FONT, input);
             Font font = base.deriveFont(Font.PLAIN, 32.0f);
@@ -161,7 +161,11 @@ public final class LucidaFont {
             probeGraphics.setFont(font);
             FontMetrics metrics = probeGraphics.getFontMetrics();
             lineHeight = metrics.getHeight();
-            cellWidth = Math.max(1, metrics.getMaxAdvance()) + PAD * 2;
+            int widest = 1;
+            for (int character = 32; character <= LAST; character++) {
+                widest = Math.max(widest, metrics.charWidth((char) character));
+            }
+            cellWidth = widest + PAD * 2;
             cellHeight = Math.max(1, metrics.getHeight()) + PAD * 2;
             int rows = (LAST - FIRST + COLUMNS) / COLUMNS;
             atlas = new BufferedImage(cellWidth * COLUMNS, cellHeight * rows,

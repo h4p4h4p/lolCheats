@@ -49,7 +49,14 @@ public final class SlotSpoofer {
     public static void enable(int slot) {
         EntityPlayerSP player = mc.thePlayer;
         if (player == null || slot < 0 || slot > 8) return;
-        if (silentSlot >= 0) disable();
+        if (silentSlot == slot) return;
+        if (silentSlot >= 0) {
+            // Both slots are on the server, so only the held slot changes. Restoring first
+            // would add a second C09 for no reason.
+            silentSlot = slot;
+            sendSlot(slot);
+            return;
+        }
         silentSlot = slot;
         clientSlot = player.inventory.currentItem;
         sendSlot(slot);
@@ -97,6 +104,8 @@ public final class SlotSpoofer {
     }
 
     private static void sendSlot(int slot) {
+        // BadPackets (Hotbar) treats two C09 packets with the same slot as a duplicate.
+        if (InventoryStateTracker.serverSlot() == slot) return;
         InventoryStateTracker.noteSlot(slot);
         if (mc.getNetHandler() == null) return;
         PacketBus.send(new C09PacketHeldItemChange(slot));

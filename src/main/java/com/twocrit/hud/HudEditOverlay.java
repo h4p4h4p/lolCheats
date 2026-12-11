@@ -27,6 +27,8 @@ public class HudEditOverlay {
     private static final int MAX_TEXT_LENGTH = 128;
     private static final long CARET_BLINK_MS = 500L;
     private static final int RESIZE_HANDLE = 8;
+    /** A dragged scale this close to 1x lands exactly on 1x. */
+    private static final float SCALE_SNAP_RANGE = 0.05F;
 
     private final Minecraft mc = Minecraft.getMinecraft();
     private final HudManager hud;
@@ -304,6 +306,9 @@ public class HudEditOverlay {
             float scaleX = (resizeBaseWidth * resizeStartScale + dx) / resizeBaseWidth;
             float scaleY = (resizeBaseHeight * resizeStartScale + dy) / resizeBaseHeight;
             float target = Math.max(scaleX, scaleY);
+            // The drag moves in fractions of the element's own size, so landing on exactly
+            // 1x is unlikely. Snap near it, so the row can always return to normal size.
+            if (Math.abs(target - 1.0F) <= SCALE_SNAP_RANGE) target = 1.0F;
             float maxX = (sr.getScaledWidth() - resizing.getX()) / resizeBaseWidth;
             float maxY = (sr.getScaledHeight() - resizing.getY()) / resizeBaseHeight;
             target = Math.min(target, Math.min(maxX, maxY));

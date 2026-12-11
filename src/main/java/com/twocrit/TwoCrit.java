@@ -1,5 +1,7 @@
 package com.twocrit;
 
+import com.twocrit.alt.AltMenuHook;
+import com.twocrit.alt.AltStore;
 import com.twocrit.command.CommandManager;
 import com.twocrit.config.ConfigManager;
 import com.twocrit.gui.ClickGUI;
@@ -71,6 +73,8 @@ public class TwoCrit {
         configManager = new ConfigManager();
         configManager.load(moduleManager, hudManager);
         Friends.load();
+        AltStore.load();
+        new AltMenuHook();
     }
 
     public static void scheduleSave() {
