@@ -1,4 +1,4 @@
-![Static Badge](https://img.shields.io/badge/lolcheats-ontop-orange)
+![Static Badge](https://img.shields.io/badge/lolcheats-ontop-orange-by AL3XMABAH0-blue)
 
 lolcheats by AL3XMABAH0
 
