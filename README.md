@@ -16,7 +16,7 @@ gradle build
 
 On Windows `cmd` set it with `set JAVA_HOME=C:\Program Files\Java\jdk1.8.0_151` first.
 
-Output: `build/libs/twocrit-0.4-beta.jar` — the reobfuscated jar, ready to drop into
+Output: `build/libs/lolcheats-(VERSION).jar` — the reobfuscated jar, ready to drop into
 `.minecraft/mods` on Forge 1.8.9.
 
 The first build needs network access: ForgeGradle downloads the 1.8.9 userdev and the
