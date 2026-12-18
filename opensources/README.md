@@ -1,11 +1,9 @@
 # opensources
 
-Reference source for Potassium features, kept here so the upstream code behind a module can be
-read next to the module. Nothing in this folder is compiled: the Gradle source set is
-`src/main/java`, so these files are reference material only. Only plain source was downloaded —
-no jars, no binaries, no build scripts were executed from any of these projects.
+all of the sources i used.
+dw gradle is built to not touch this
 
-Every file was fetched from the raw GitHub URL of the commit listed below, so the copies can be
+every file was fetched from the raw GitHub URL of the commit listed below, so the copies can be
 diffed against upstream at any time.
 
 ## FreeLook
@@ -72,26 +70,4 @@ f6e5a59d3f7165c1af18d9e867cfcaf9baa5f5106bac6a65427786e010c71aff  freel00k-mit/s
 9a8ad8d425fe7f5239ba0db2295cf488f2c3948ea64aa6095f7f886444c577b2  freelook-unlicense/src/main/java/dev/cxntered/freelook/mixin/render/RenderManagerMixin.java
 75679efc2f3eb27cd13b9dff4b583e6bc5ba7d3598faa88917184cd5666c89ec  hyplook/src/main/java/me/theadamnew/hyplook/handler/HyplookHandler.java
 3eb71de47372b541c8e1bf12ea8a9dedc45888cda52fab748b888b0543574c36  hyplook/src/main/java/me/theadamnew/hyplook/asm/hooks/CameraHooks.java
-```
-
-## VirusTotal
-
-Not submitted. The VirusTotal API rejects anonymous calls (it answered `401` for every lookup,
-`429` for the web UI endpoint), and submitting a file needs a free account API key that is not
-configured for this machine. Two things are worth knowing before submitting:
-
-- VirusTotal indexes files by hash, and raw source text fetched from GitHub is usually not in its
-  database, so a lookup of the hashes above would most likely come back "not found" without saying
-  anything about safety. The static review above is the stronger check for source.
-- If a release jar from any of these projects is ever used, submit that jar, not the source.
-
-With a key set as `VT_API_KEY` the whole folder can be checked in one go:
-
-```bash
-# hash lookup (source files are probably unknown to VT; a hit shows the analysis)
-find opensources -type f -exec sh -c 'for f do h=$(sha256sum "$f" | cut -d" " -f1); echo -n "$h "; curl -s -o /dev/null -w "%{http_code}\n" -H "x-apikey: $VT_API_KEY" "https://www.virustotal.com/api/v3/files/$h"; done' sh {} +
-
-# upload a file for analysis
-curl -s --request POST --url https://www.virustotal.com/api/v3/files \
-  --header "x-apikey: $VT_API_KEY" --form file=@opensources/freel00k-mit/src/main/java/com/freelook/mod/FreeLookHandler.java
 ```
