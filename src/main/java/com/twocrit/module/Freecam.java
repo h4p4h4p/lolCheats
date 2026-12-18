@@ -3,11 +3,13 @@ package com.twocrit.module;
 import com.mojang.authlib.GameProfile;
 import com.twocrit.TwoCrit;
 import com.twocrit.settings.SliderSetting;
+import com.twocrit.util.MotionArbiter;
 import com.twocrit.util.MovementInputStack;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityOtherPlayerMP;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.settings.GameSettings;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.util.MathHelper;
 import net.minecraft.util.MouseHelper;
 import net.minecraft.util.MovementInput;
@@ -16,6 +18,7 @@ import net.minecraftforge.client.event.MouseEvent;
 import net.minecraftforge.client.event.RenderHandEvent;
 import net.minecraftforge.client.event.RenderPlayerEvent;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 import org.lwjgl.opengl.Display;
@@ -29,10 +32,14 @@ import org.lwjgl.opengl.Display;
  * at it, which is what the renderer, the frustum and the fog ask for. Because the camera is
  * not the player, the real body keeps standing where it was and is still rendered.</p>
  *
- * <p>The player itself is not moved at all:</p>
+ * <p>The player itself is not moved horizontally at all. Vertical motion is kept, so a body
+ * in the air still falls the way the server expects. The old horizontal speed, and any speed
+ * another module writes, is cleared before vanilla moves the body:</p>
  * <ul>
  *   <li>{@link #onPlayerTick} installs a frozen input layer on the shared movement stack,
- *   outside every other layer, so no key reaches the body while the camera is out.</li>
+ *   outside every other layer, so no key reaches the body while the camera is out. It also
+ *   clears the body's horizontal motion last, after every other module has written its own,
+ *   so no leftover speed reaches the server.</li>
  *   <li>{@link #onEnable} swaps {@code mc.mouseHelper} for a silent helper. Vanilla still
  *   processes the mouse every frame, but sees a zero delta, so the body does not turn and no
  *   rotation packets change. The same raw deltas are read here through a second helper.</li>
@@ -40,9 +47,9 @@ import org.lwjgl.opengl.Display;
  *   writes it into the dummy entity before the world is drawn.</li>
  * </ul>
  *
- * <p>No packets are touched. The server keeps seeing the player standing still, so no
- * teleport corrections are needed; the flip side is that the body is still subject to
- * gravity and knockback while the camera is away.</p>
+ * <p>No packets are touched. The server keeps seeing the player in place, so no teleport
+ * corrections are needed; the flip side is that the body is still subject to gravity while
+ * the camera is away, and horizontal knockback is dropped instead of being carried.</p>
  *
  * <p>Approach cross-checked against the MIT licensed {@code sndyx/freecam} (Forge 1.8.9):
  * the dummy player as render view entity, the silent mouse helper and camera relative
@@ -77,7 +84,7 @@ public class Freecam extends Module {
     private float camPitch;
 
     public Freecam() {
-        super("Freecam", Category.RENDER);
+        super("Freecam", Category.VISUALS);
         settings.add(speedSetting);
         MinecraftForge.EVENT_BUS.register(this);
     }
@@ -109,14 +116,17 @@ public class Freecam extends Module {
         savedMouseHelper = mc.mouseHelper;
         mc.mouseHelper = new SilentMouseHelper();
 
-        // Stop the walk that was in progress when the camera left the body.
-        subject.motionX = 0.0D;
-        subject.motionZ = 0.0D;
+        // Freeze the body now. The player tick may have sampled this tick's keys already, so
+        // the layer goes in here too, and the motion is cleared after the layer is in place.
+        MovementInputStack.install(SOURCE, MovementInputStack.PRIORITY_FREECAM,
+                FrozenInput::new);
+        freezeMotion(subject);
         lastFrameNanos = System.nanoTime();
     }
 
     @Override
     public void onDisable() {
+        MotionArbiter.release(SOURCE);
         MovementInputStack.uninstall(SOURCE);
 
         if (savedMouseHelper != null && mc.mouseHelper instanceof SilentMouseHelper) {
@@ -163,11 +173,23 @@ public class Freecam extends Module {
     }
 
     /**
+     * Claims the tick's movement. Speed, Flight and LongJump yield while the camera is out, so
+     * one of them cannot write a speed the server sees beside a body that should be still.
+     */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public void onDeclareMotion(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.START) return;
+        if (event.player == null || event.player != mc.thePlayer) return;
+        if (!isEnabled()) return;
+        MotionArbiter.request(SOURCE, MotionArbiter.PRIORITY_FREECAM);
+    }
+
+    /**
      * Freezes the body for the tick that moves and reports it. The layer is installed before
      * vanilla samples the keys and removed once the tick is over, the way NoSlowdown does, so it
      * never lingers on the stack.
      */
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onPlayerTick(TickEvent.PlayerTickEvent event) {
         if (event.player == null || event.player != mc.thePlayer) return;
 
@@ -175,10 +197,28 @@ public class Freecam extends Module {
             if (isEnabled()) {
                 MovementInputStack.install(SOURCE, MovementInputStack.PRIORITY_FREECAM,
                         FrozenInput::new);
+                // Lowest priority runs after the other modules' start handlers, so this is
+                // the last write before vanilla moves the body. A knockback, Speed or a
+                // leftover slide cannot carry the body forward for even one tick.
+                freezeMotion(event.player);
             }
         } else {
             MovementInputStack.uninstall(SOURCE);
         }
+    }
+
+    /**
+     * Stops the body moving on the server's side. Only horizontal motion is cleared: vertical
+     * motion must stay, or a body in the air would hang there and the server would see a move
+     * that gravity cannot explain.
+     */
+    private void freezeMotion(EntityPlayer player) {
+        if (player == null) return;
+        player.motionX = 0.0D;
+        player.motionZ = 0.0D;
+        // A sprint started before the camera left the body would keep its packets and its
+        // server-side state. Stop it once; the frozen input keeps it off.
+        if (player.isSprinting()) player.setSprinting(false);
     }
 
     /** Looks and moves the camera once per frame, then hands it to the renderer. */

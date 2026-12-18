@@ -1,6 +1,7 @@
 package com.twocrit.command;
 
 import com.twocrit.TwoCrit;
+import com.twocrit.config.ConfigManager;
 import com.twocrit.module.LocalConfigs;
 
 import java.io.File;
@@ -71,7 +72,7 @@ public class ConfigCommand extends ChatCommand {
         if (TwoCrit.INSTANCE.configManager.importText(text,
                 TwoCrit.INSTANCE.moduleManager, TwoCrit.INSTANCE.hudManager)) {
             CommandManager.sendMessage("\u00a7aLoaded config \u00a7f" + found.getName()
-                    + "\u00a77 (previous config saved as twocrit.cfg.bak)");
+                    + "\u00a77 (previous config saved as " + ConfigManager.BACKUP_NAME + ")");
         } else {
             CommandManager.sendMessage("\u00a7cCould not apply \u00a7f" + found.getName());
         }

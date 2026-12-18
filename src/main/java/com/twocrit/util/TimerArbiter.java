@@ -24,12 +24,16 @@ import java.util.Map;
  */
 public final class TimerArbiter {
 
+    /** Scaffold's custom tower/normal timer; it is a direct timer write in Brutality. */
+    public static final int PRIORITY_SCAFFOLD = 16;
     /** FastUse's accelerated eating/drinking timer. */
     public static final int PRIORITY_FAST_USE = 10;
     /** Step's one-tick pulse after a climb. */
     public static final int PRIORITY_STEP = 20;
     /** LongJump's NCP timer, which runs the whole jump above vanilla's tick rate. */
     public static final int PRIORITY_LONG_JUMP = 25;
+    /** FastLadder's configured ladder timer. */
+    public static final int PRIORITY_FAST_LADDER = 22;
     /** Flight's staged bypass timer (Latest NCP Clip). */
     public static final int PRIORITY_FLIGHT = 30;
     /**
@@ -43,6 +47,8 @@ public final class TimerArbiter {
      * below Step and Flight, whose one-tick pulses have to land.
      */
     public static final int PRIORITY_TICKBASE = 18;
+    /** LagRange's freeze and catch-up timer; it outranks the other writes while it runs. */
+    public static final int PRIORITY_LAGRANGE = 50;
 
     private static final Map<String, Claim> CLAIMS = new HashMap<String, Claim>();
     private static final Minecraft mc = Minecraft.getMinecraft();
@@ -121,6 +127,12 @@ public final class TimerArbiter {
     private static void write(float speed) {
         net.minecraft.util.Timer timer = clientTimer();
         if (timer != null && timer.timerSpeed != speed) timer.timerSpeed = speed;
+    }
+
+    /** The render interpolation the current frame is using. */
+    public static float renderPartialTicks() {
+        net.minecraft.util.Timer timer = clientTimer();
+        return timer == null ? 1.0F : timer.renderPartialTicks;
     }
 
     /** Minecraft.timer is private; accept both the MCP and SRG field names. */

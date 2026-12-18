@@ -19,7 +19,7 @@ final class TargetsPanel implements GuiSection {
     private static final float ROW_HEIGHT = 20f;
     private static final float SCROLLBAR_W = 3f;
 
-    private final ClickGUI gui;
+    private final MenuHost host;
     private final List<Widget> widgets = new ArrayList<>();
 
     private float x;
@@ -29,8 +29,8 @@ final class TargetsPanel implements GuiSection {
     private boolean draggingScrollbar;
     private float scrollGrab;
 
-    TargetsPanel(ClickGUI gui) {
-        this.gui = gui;
+    TargetsPanel(MenuHost host) {
+        this.host = host;
         for (Setting setting : Targets.settings()) {
             Widget widget = Widget.forSetting(setting);
             if (widget != null) widgets.add(widget);
@@ -63,7 +63,12 @@ final class TargetsPanel implements GuiSection {
     }
 
     private float viewHeight() {
-        return Math.min(contentHeight(), Math.max(0f, gui.getMaxPanelHeight()));
+        return Math.min(contentHeight(), Math.max(0f, host.getMaxPanelHeight()));
+    }
+
+    /** Body height for the column layout. */
+    float getHeight() {
+        return viewHeight();
     }
 
     private float maxScroll() {
@@ -88,7 +93,7 @@ final class TargetsPanel implements GuiSection {
         float top = y + HINT_HEIGHT;
         float rowsView = Math.max(0f, view - HINT_HEIGHT);
         if (rowsView > 0f) {
-            RenderUtil.enableScissor(x, top, width, rowsView, ClickGUI.pixelsPerUnit());
+            RenderUtil.enableScissor(x, top, width, rowsView, GuiMetrics.pixelsPerUnit());
             try {
                 float rowY = top - scroll;
                 for (Widget widget : widgets) {
@@ -177,11 +182,5 @@ final class TargetsPanel implements GuiSection {
     @Override
     public void stopScrollbarDrag() {
         draggingScrollbar = false;
-    }
-
-    /** The section always has its filter rows, so it never shows the module empty state. */
-    @Override
-    public boolean showsEmptyState() {
-        return false;
     }
 }

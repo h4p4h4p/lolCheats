@@ -3,13 +3,14 @@ package com.twocrit.config;
 import com.twocrit.TwoCrit;
 import com.twocrit.command.CommandManager;
 import com.twocrit.gui.Theme;
-import com.twocrit.module.HUD;
 import com.twocrit.hud.HudElement;
 import com.twocrit.hud.HudManager;
-import com.twocrit.hud.TextHudElement;
+import com.twocrit.module.AntiKnockback;
+import com.twocrit.module.HUD;
 import com.twocrit.module.Module;
 import com.twocrit.module.ModuleManager;
-import com.twocrit.module.scaffold.ScaffoldSettings;
+import com.twocrit.module.NoFall;
+import com.twocrit.module.Viewmodel;
 import com.twocrit.settings.Setting;
 import com.twocrit.util.Targets;
 import net.minecraft.client.Minecraft;
@@ -27,21 +28,24 @@ import java.util.Map;
 
 public class ConfigManager {
 
-    private static final String CONFIG_VERSION_KEY = "twocrit.configVersion";
-    private static final String CONFIG_VERSION = "33";
+    private static final String CONFIG_VERSION_KEY = "lolcheats.configVersion";
+    private static final String CONFIG_VERSION = "48";
+    public static final String BACKUP_NAME = "lolcheats.cfg.bak";
 
     private final File file;
     private final File legacyFile;
+    private final File olderLegacyFile;
 
     public ConfigManager() {
-        this.file = new File(Minecraft.getMinecraft().mcDataDir, "config/twocrit.cfg");
-        this.legacyFile = new File(Minecraft.getMinecraft().mcDataDir, "config/potassium.cfg");
+        this.file = new File(Minecraft.getMinecraft().mcDataDir, "config/lolcheats.cfg");
+        this.legacyFile = new File(Minecraft.getMinecraft().mcDataDir, "config/twocrit.cfg");
+        this.olderLegacyFile = new File(Minecraft.getMinecraft().mcDataDir, "config/potassium.cfg");
     }
 
     /**
      * Applies a config downloaded from the Configurations panel.
      *
-     * <p>The previous file is kept as {@code twocrit.cfg.bak}: an online config replaces
+     * <p>The previous file is kept as {@code lolcheats.cfg.bak}: an online config replaces
      * every module state at once, so there has to be a way back without rebuilding the setup
      * by hand. The text is written through the normal file path and then loaded by the same
      * code as a startup config, so version migrations and HUD positions behave identically.</p>
@@ -52,7 +56,7 @@ public class ConfigManager {
             File parent = file.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
             if (file.exists()) {
-                File backup = new File(parent, "twocrit.cfg.bak");
+                File backup = new File(parent, BACKUP_NAME);
                 Files.copy(file.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
             Files.write(file.toPath(), text.getBytes(Charset.forName("UTF-8")));
@@ -66,13 +70,16 @@ public class ConfigManager {
     public void save(ModuleManager modules, HudManager hud) {
         List<String> lines = new ArrayList<>();
         lines.add(CONFIG_VERSION_KEY + "=" + CONFIG_VERSION);
-        lines.add("twocrit.accent=" + String.format("%06X", Theme.ACCENT & 0xFFFFFF));
-        lines.add("twocrit.rainbow=" + CommandManager.rainbow);
+        lines.add("lolcheats.accent=" + String.format("%06X", Theme.ACCENT & 0xFFFFFF));
+        lines.add("lolcheats.rainbow=" + CommandManager.rainbow);
         for (Module module : modules.getModules()) {
             lines.add(module.getName() + ".enabled="
                     + (module.isPersistentEnabled() && module.isEnabled()));
-            lines.add(module.getName() + ".key=" + module.getKey());
-            lines.add(module.getName() + ".bindMode=" + (module.isHoldBind() ? "hold" : "toggle"));
+            if (module.canBind()) {
+                lines.add(module.getName() + ".key=" + module.getKey());
+                lines.add(module.getName() + ".bindMode="
+                        + (module.isHoldBind() ? "hold" : "toggle"));
+            }
             lines.add(module.getName() + ".favorite=" + module.isFavorite());
             for (Setting setting : module.getSettings()) {
                 lines.add(module.getName() + "." + setting.getConfigKey() + "=" + setting.toConfigString());
@@ -91,102 +98,55 @@ public class ConfigManager {
     }
 
     private static void saveHud(List<String> lines, HudManager hud) {
-        lines.add("Hud.watermark.x=" + hud.getWatermark().getStoredX());
-        lines.add("Hud.watermark.y=" + hud.getWatermark().getStoredY());
         if (hud.getHotkeys().hasStoredPosition()) {
             lines.add("Hud.keybinds.x=" + hud.getHotkeys().getStoredX());
             lines.add("Hud.keybinds.y=" + hud.getHotkeys().getStoredY());
         }
-        lines.add("Hud.fps.x=" + hud.getFps().getStoredX());
-        lines.add("Hud.fps.y=" + hud.getFps().getStoredY());
-        lines.add("Hud.bps.x=" + hud.getBps().getStoredX());
-        lines.add("Hud.bps.y=" + hud.getBps().getStoredY());
-        lines.add("Hud.ping.x=" + hud.getPing().getStoredX());
-        lines.add("Hud.ping.y=" + hud.getPing().getStoredY());
-        lines.add("Hud.tps.x=" + hud.getTps().getStoredX());
-        lines.add("Hud.tps.y=" + hud.getTps().getStoredY());
         lines.add("Hud.scaffoldBlocks.x=" + hud.getScaffoldBlocks().getStoredX());
         lines.add("Hud.scaffoldBlocks.y=" + hud.getScaffoldBlocks().getStoredY());
-        lines.add("Hud.blinkText.x=" + hud.getBlinkText().getStoredX());
-        lines.add("Hud.blinkText.y=" + hud.getBlinkText().getStoredY());
-        lines.add("Hud.armor.x=" + hud.getArmor().getStoredX());
-        lines.add("Hud.armor.y=" + hud.getArmor().getStoredY());
-        lines.add("Hud.potions.x=" + hud.getPotions().getStoredX());
-        lines.add("Hud.potions.y=" + hud.getPotions().getStoredY());
-        lines.add("Hud.keystrokes.x=" + hud.getKeystrokes().getStoredX());
-        lines.add("Hud.keystrokes.y=" + hud.getKeystrokes().getStoredY());
+        if (hud.getArrayList().hasStoredPosition()) {
+            lines.add("Hud.arraylist.x=" + hud.getArrayList().getStoredX());
+            lines.add("Hud.arraylist.y=" + hud.getArrayList().getStoredY());
+        }
         if (hud.getTargetInfo().hasStoredPosition()) {
             lines.add("Hud.targetInfo.x=" + hud.getTargetInfo().getStoredX());
             lines.add("Hud.targetInfo.y=" + hud.getTargetInfo().getStoredY());
         }
+        lines.add("Hud.packetGraph.x=" + hud.getPacketGraph().getStoredX());
+        lines.add("Hud.packetGraph.y=" + hud.getPacketGraph().getStoredY());
         for (HudElement element : hud.getElements()) {
             if (element.getScale() != 1.0f) {
                 lines.add("Hud." + element.getId() + ".scale=" + element.getScale());
             }
         }
-        lines.add("Hud.textCount=" + hud.getTexts().size());
-        for (int i = 0; i < hud.getTexts().size(); i++) {
-            TextHudElement text = hud.getTexts().get(i);
-            lines.add("Hud.text." + i + ".value=" + text.getText());
-            lines.add("Hud.text." + i + ".x=" + text.getX());
-            lines.add("Hud.text." + i + ".y=" + text.getY());
-            lines.add("Hud.text." + i + ".padding=" + text.getPadding());
-        }
     }
 
     private static void loadHud(Map<String, String> values, HudManager hud) {
-        hud.getWatermark().setX(intValue(values, "Hud.watermark.x", hud.getWatermark().getX()));
-        hud.getWatermark().setY(intValue(values, "Hud.watermark.y", hud.getWatermark().getY()));
-        if (values.containsKey("Hud.keybinds.x")) {
-            hud.getHotkeys().setX(intValue(values, "Hud.keybinds.x",
-                    hud.getHotkeys().getX()));
+        if (values.containsKey("Hud.keybinds.x") || values.containsKey("Hud.keybinds.y")) {
+            hud.getHotkeys().setPosition(
+                    intValue(values, "Hud.keybinds.x", hud.getHotkeys().getX()),
+                    intValue(values, "Hud.keybinds.y", hud.getHotkeys().getY()));
         }
-        if (values.containsKey("Hud.keybinds.y")) {
-            hud.getHotkeys().setY(intValue(values, "Hud.keybinds.y",
-                    hud.getHotkeys().getY()));
-        }
-        hud.getFps().setX(intValue(values, "Hud.fps.x", hud.getFps().getX()));
-        hud.getFps().setY(intValue(values, "Hud.fps.y", hud.getFps().getY()));
-        hud.getBps().setX(intValue(values, "Hud.bps.x", hud.getBps().getX()));
-        hud.getBps().setY(intValue(values, "Hud.bps.y", hud.getBps().getY()));
-        hud.getPing().setX(intValue(values, "Hud.ping.x", hud.getPing().getX()));
-        hud.getPing().setY(intValue(values, "Hud.ping.y", hud.getPing().getY()));
-        hud.getTps().setX(intValue(values, "Hud.tps.x", hud.getTps().getX()));
-        hud.getTps().setY(intValue(values, "Hud.tps.y", hud.getTps().getY()));
         hud.getScaffoldBlocks().setX(intValue(values, "Hud.scaffoldBlocks.x",
                 hud.getScaffoldBlocks().getX()));
         hud.getScaffoldBlocks().setY(intValue(values, "Hud.scaffoldBlocks.y",
                 hud.getScaffoldBlocks().getY()));
-        hud.getArmor().setX(intValue(values, "Hud.armor.x", hud.getArmor().getX()));
-        hud.getArmor().setY(intValue(values, "Hud.armor.y", hud.getArmor().getY()));
-        hud.getPotions().setX(intValue(values, "Hud.potions.x", hud.getPotions().getX()));
-        hud.getPotions().setY(intValue(values, "Hud.potions.y", hud.getPotions().getY()));
-        hud.getKeystrokes().setX(intValue(values, "Hud.keystrokes.x", hud.getKeystrokes().getX()));
-        hud.getKeystrokes().setY(intValue(values, "Hud.keystrokes.y", hud.getKeystrokes().getY()));
+        if (values.containsKey("Hud.arraylist.x") || values.containsKey("Hud.arraylist.y")) {
+            hud.getArrayList().setPosition(
+                    intValue(values, "Hud.arraylist.x", hud.getArrayList().getX()),
+                    intValue(values, "Hud.arraylist.y", hud.getArrayList().getY()));
+        }
         if (values.containsKey("Hud.targetInfo.x") || values.containsKey("Hud.targetInfo.y")) {
             hud.getTargetInfo().setPosition(
                     intValue(values, "Hud.targetInfo.x", hud.getTargetInfo().getX()),
                     intValue(values, "Hud.targetInfo.y", hud.getTargetInfo().getY()));
         }
-        if (values.containsKey("Hud.blinkText.x")) {
-            hud.getBlinkText().setX(intValue(values, "Hud.blinkText.x",
-                    hud.getBlinkText().getX()));
+        if (values.containsKey("Hud.packetGraph.x") || values.containsKey("Hud.packetGraph.y")) {
+            hud.getPacketGraph().setX(intValue(values, "Hud.packetGraph.x",
+                    hud.getPacketGraph().getX()));
+            hud.getPacketGraph().setY(intValue(values, "Hud.packetGraph.y",
+                    hud.getPacketGraph().getY()));
         }
-        if (values.containsKey("Hud.blinkText.y")) {
-            hud.getBlinkText().setY(intValue(values, "Hud.blinkText.y",
-                    hud.getBlinkText().getY()));
-        }
-
-        hud.clearTexts();
-        int count = Math.max(0, intValue(values, "Hud.textCount", 0));
-        for (int i = 0; i < count; i++) {
-            String text = values.get("Hud.text." + i + ".value");
-            int x = intValue(values, "Hud.text." + i + ".x", 2);
-            int y = intValue(values, "Hud.text." + i + ".y", 2 + i * 10);
-            TextHudElement element = hud.addText(text == null ? "" : text, x, y);
-            element.setPadding(intValue(values, "Hud.text." + i + ".padding", 0));
-        }
-        // Scale is generic, and custom text rows only exist after the count above is read.
         // A profile without a scale key resets to 1, so loading an old profile does not keep
         // the previous profile's size.
         for (HudElement element : hud.getElements()) {
@@ -227,6 +187,12 @@ public class ConfigManager {
         if (value != null) values.putIfAbsent(to, value);
     }
 
+    /** Copies a value and lets the source win, used when a merged module is authoritative. */
+    private static void copyValueOverwrite(Map<String, String> values, String from, String to) {
+        String value = values.get(from);
+        if (value != null) values.put(to, value);
+    }
+
     /**
      * The per-module target rows are one shared Targets section now. KillAura had every row,
      * so it is the source for the ones AimAssist and the others also kept; the old keys are
@@ -264,11 +230,14 @@ public class ConfigManager {
         }
     }
 
-    /** Carries settings from a config written before the client was renamed to TwoCrit. */
+    /** Carries settings from configs written under the older client names. */
     private static void migrateLegacyBrandKeys(Map<String, String> values) {
         moveKey(values, "potassium.configVersion", "twocrit.configVersion");
         moveKey(values, "potassium.accent", "twocrit.accent");
         moveKey(values, "potassium.rainbow", "twocrit.rainbow");
+        moveKey(values, "twocrit.configVersion", "lolcheats.configVersion");
+        moveKey(values, "twocrit.accent", "lolcheats.accent");
+        moveKey(values, "twocrit.rainbow", "lolcheats.rainbow");
     }
 
     private static void moveKey(Map<String, String> values, String from, String to) {
@@ -333,15 +302,105 @@ public class ConfigManager {
         values.keySet().removeIf(key -> key.startsWith(from + "."));
     }
 
+    /** ChestStealer's Full Move Mode is called Blatant now; saved names keep the mode. */
+    private static void migrateChestStealerMoveMode(Map<String, String> values) {
+        if ("Full".equals(values.get("ChestStealer.MoveMode"))) {
+            values.put("ChestStealer.MoveMode", "Blatant");
+        }
+    }
+
+    /**
+     * Chams left PlayerESP and is PlayerChams now. A config can hold the old standalone Chams
+     * module (toggle, colour, bind) or the PlayerESP Chams toggle and colour. Both carry onto
+     * PlayerChams, and the silhouette colour becomes V-Color and O-Color so the through-wall
+     * silhouette keeps its colour. The old keys are dropped.
+     */
+    private static void migratePlayerChams(Map<String, String> values) {
+        if ("true".equalsIgnoreCase(values.get("PlayerESP.Chams"))
+                || "true".equalsIgnoreCase(values.get("Chams.enabled"))) {
+            values.putIfAbsent("PlayerChams.enabled", "true");
+        }
+        String mergedColor = values.get("PlayerESP.Chams Color");
+        if (mergedColor != null) {
+            values.putIfAbsent("PlayerChams.V-Color", mergedColor);
+            values.putIfAbsent("PlayerChams.O-Color", mergedColor);
+        }
+        String oldColor = values.get("Chams.Color");
+        if (oldColor != null) {
+            values.putIfAbsent("PlayerChams.V-Color", oldColor);
+            values.putIfAbsent("PlayerChams.O-Color", oldColor);
+        }
+        copyModuleState(values, "Chams", "PlayerChams");
+        values.keySet().removeIf(key -> key.equals("PlayerESP.Chams")
+                || key.equals("PlayerESP.Chams Color")
+                || key.startsWith("Chams."));
+    }
+
+    /**
+     * BlockESP is split back into ChestESP and BedESP. The old module's Containers, Beds and
+     * Obsidian toggles decide which new module starts enabled. Its shared rows are copied to
+     * both, and the old prefix is dropped. An old BedESP config keeps its own keys because the
+     * new module has the same name.
+     */
+    private static void migrateBlockEspSplit(Map<String, String> values) {
+        boolean hasBlockEsp = values.containsKey("BlockESP.enabled")
+                || values.containsKey("BlockESP.Containers")
+                || values.containsKey("BlockESP.Beds")
+                || values.containsKey("BlockESP.Obsidian");
+        if (!hasBlockEsp) return;
+
+        boolean enabled = "true".equalsIgnoreCase(values.get("BlockESP.enabled"));
+        boolean containers = !"false".equalsIgnoreCase(values.get("BlockESP.Containers"));
+        boolean beds = "true".equalsIgnoreCase(values.get("BlockESP.Beds"));
+        boolean obsidian = "true".equalsIgnoreCase(values.get("BlockESP.Obsidian"));
+        boolean lookingAt = !"false".equalsIgnoreCase(values.get("BlockESP.Looking At"));
+        boolean chestConfigured = containers || lookingAt;
+        boolean bedConfigured = beds || obsidian;
+
+        // The merged BlockESP is newer than a pre-merge BedESP, so its values win.
+        values.put("ChestESP.enabled", Boolean.toString(enabled && chestConfigured));
+        copyValueOverwrite(values, "BlockESP.Container Color", "ChestESP.Container Color");
+        copyValueOverwrite(values, "BlockESP.Looking At", "ChestESP.Looking At");
+        copyValueOverwrite(values, "BlockESP.Look Color", "ChestESP.Look Color");
+        copyValueOverwrite(values, "BlockESP.Range", "ChestESP.Range");
+        copyValueOverwrite(values, "BlockESP.Fill", "ChestESP.Fill");
+        copyValueOverwrite(values, "BlockESP.Outline", "ChestESP.Outline");
+        copyValueOverwrite(values, "BlockESP.Through Walls", "ChestESP.Through Walls");
+        copyValueOverwrite(values, "BlockESP.Group", "ChestESP.Group");
+        if (chestConfigured) {
+            copyValueOverwrite(values, "BlockESP.key", "ChestESP.key");
+            copyValueOverwrite(values, "BlockESP.bindMode", "ChestESP.bindMode");
+        }
+        copyValueOverwrite(values, "BlockESP.favorite", "ChestESP.favorite");
+
+        values.put("BedESP.enabled", Boolean.toString(enabled && bedConfigured));
+        copyValueOverwrite(values, "BlockESP.Bed Color", "BedESP.Bed Color");
+        copyValueOverwrite(values, "BlockESP.Obsidian", "BedESP.Obsidian");
+        copyValueOverwrite(values, "BlockESP.Obsidian Color", "BedESP.Obsidian Color");
+        copyValueOverwrite(values, "BlockESP.Range", "BedESP.Range");
+        copyValueOverwrite(values, "BlockESP.Fill", "BedESP.Fill");
+        copyValueOverwrite(values, "BlockESP.Outline", "BedESP.Outline");
+        copyValueOverwrite(values, "BlockESP.Through Walls", "BedESP.Through Walls");
+        copyValueOverwrite(values, "BlockESP.Group", "BedESP.Group");
+        if (bedConfigured) {
+            copyValueOverwrite(values, "BlockESP.key", "BedESP.key");
+            copyValueOverwrite(values, "BlockESP.bindMode", "BedESP.bindMode");
+        }
+        copyValueOverwrite(values, "BlockESP.favorite", "BedESP.favorite");
+
+        values.keySet().removeIf(key -> key.startsWith("BlockESP."));
+    }
+
     /**
      * Animations, ViewModel and NoHurtCam became Tweaks, and Tweaks is now split back into
-     * Viewmodel and Hurt Camera. Configs can carry either layout, so both the three legacy
+     * Viewmodel and Camera. Configs can carry either layout, so both the three legacy
      * prefixes and the merged Tweaks section map onto the new modules. CameraView is gone;
      * its distance and offset keys have no replacement and are dropped.
      *
      * <p>The merged section is copied first so a config that somehow has both layouts keeps
-     * its newest values. A hidden Tweaks hides both replacement modules, while the legacy
-     * names hide only the module they belonged to.</p>
+     * its newest values. HurtCamera and NoHurtCam are replaced by Camera: an enabled one
+     * turns Camera on with vanilla hurt shake and view clip off. Their old Strength and Speed
+     * rows have no replacement and are dropped.</p>
      */
     private static void migrateTweaksModules(Map<String, String> values) {
         // The merged module's keys win over the older three when both are present.
@@ -358,14 +417,10 @@ public class ConfigManager {
         copyValue(values, "Tweaks.Grip Y", "Viewmodel.Grip Y");
         copyValue(values, "Tweaks.Grip Z", "Viewmodel.Grip Z");
         copyValue(values, "Tweaks.Aspect", "Viewmodel.Aspect");
-        copyValue(values, "Tweaks.Hurt Strength", "HurtCamera.Strength");
-        copyValue(values, "Tweaks.Hurt Speed", "HurtCamera.Speed");
         copyValue(values, "Tweaks.enabled", "Viewmodel.enabled");
-        copyValue(values, "Tweaks.enabled", "HurtCamera.enabled");
         copyValue(values, "Tweaks.key", "Viewmodel.key");
         copyValue(values, "Tweaks.bindMode", "Viewmodel.bindMode");
         copyValue(values, "Tweaks.favorite", "Viewmodel.favorite");
-        copyValue(values, "Tweaks.favorite", "HurtCamera.favorite");
 
         // ViewModel had the plain offset names before the merge.
         copyValue(values, "ViewModel.Size", "Viewmodel.Size");
@@ -396,12 +451,23 @@ public class ConfigManager {
             values.put("Viewmodel.enabled", "true");
         }
 
-        // NoHurtCam had no strength or speed; its defaults are the full suppression.
-        copyValue(values, "NoHurtCam.Strength", "HurtCamera.Strength");
-        copyValue(values, "NoHurtCam.Speed", "HurtCamera.Speed");
-        copyModuleState(values, "NoHurtCam", "HurtCamera");
+        // NoHurtCam and HurtCamera are Camera now. A config that had either on keeps
+        // vanilla hurt shake off; View Clip stays off so a camera that was only meant to
+        // steady the shake does not start passing through walls.
+        boolean legacyHurtCamera = "true".equalsIgnoreCase(values.get("HurtCamera.enabled"))
+                || "true".equalsIgnoreCase(values.get("NoHurtCam.enabled"))
+                || ("true".equalsIgnoreCase(values.get("Tweaks.enabled"))
+                    && values.containsKey("Tweaks.Hurt Strength"));
+        if (legacyHurtCamera) {
+            values.putIfAbsent("Camera.enabled", "true");
+            values.putIfAbsent("Camera.Hurt Shake", "false");
+            values.putIfAbsent("Camera.View Clip", "false");
+        }
+        copyModuleState(values, "HurtCamera", "Camera");
+        copyModuleState(values, "NoHurtCam", "Camera");
 
-        String[] legacy = {"Animations", "CameraView", "NoHurtCam", "ViewModel", "Tweaks"};
+        String[] legacy = {"Animations", "CameraView", "HurtCamera", "NoHurtCam", "ViewModel",
+                "Tweaks"};
         for (String name : legacy) {
             values.keySet().removeIf(key -> key.startsWith(name + "."));
         }
@@ -414,8 +480,8 @@ public class ConfigManager {
         copyValue(values, from + ".favorite", to + ".favorite");
     }
 
-    /** LeftClicker's Trigger mode is a toggle now; the old modes were Normal and Trigger. */
-    private static void migrateLeftClickerTrigger(Map<String, String> values) {
+    /** AutoClicker's Trigger mode is a toggle now; the old LeftClicker modes were Normal and Trigger. */
+    private static void migrateAutoClickerTrigger(Map<String, String> values) {
         if (values.containsKey("LeftClicker.Trigger Mode")) return;
         String oldMode = values.get("LeftClicker.Mode");
         if (oldMode == null) return;
@@ -424,48 +490,29 @@ public class ConfigManager {
                 Boolean.toString("1".equals(mode) || "Trigger".equalsIgnoreCase(mode)));
     }
 
-    /** The HUD's separate element toggles are one whitelist now. */
-    private static void migrateHudElements(Map<String, String> values) {
-        if (values.containsKey("HUD.Elements")) return;
-        String[][] legacy = {
-                {"HUD.Keybind Viewer", HUD.ELEMENT_HOTKEYS},
-                {"HUD.FPS Counter", HUD.ELEMENT_FPS},
-                {"HUD.BPS Counter", HUD.ELEMENT_BPS},
-                {"HUD.Ping", HUD.ELEMENT_PING},
-                {"HUD.TPS", HUD.ELEMENT_TPS},
-                {"HUD.Armor", HUD.ELEMENT_ARMOR},
-                {"HUD.Potions", HUD.ELEMENT_POTIONS},
-                {"HUD.Keystrokes", HUD.ELEMENT_KEYSTROKES}
-        };
-        StringBuilder selected = new StringBuilder();
-        boolean hadLegacy = false;
-        for (String[] entry : legacy) {
-            String raw = values.get(entry[0]);
-            if (raw == null) continue;
-            hadLegacy = true;
-            if (!Boolean.parseBoolean(raw)) continue;
-            if (selected.length() > 0) selected.append(',');
-            selected.append(entry[1]);
-        }
-        if (hadLegacy) values.put("HUD.Elements", selected.toString());
-    }
-
-    /** Keybind Viewer is Hotkeys now; keep an existing HUD whitelist entry selected. */
-    private static void migrateHotkeysName(Map<String, String> values) {
+    /**
+     * Hotkeys left the HUD and is the Hotkeys module now. A config that had the old Keybind
+     * Viewer or Hotkeys entry selected keeps the list on. The other element choices have no
+     * replacement, so the old whitelist key is dropped.
+     */
+    private static void migrateHotkeysModule(Map<String, String> values) {
         String elements = values.get("HUD.Elements");
-        if (elements == null || elements.isEmpty()) return;
-        StringBuilder out = new StringBuilder();
-        boolean changed = false;
-        for (String name : elements.split(",")) {
-            String entry = name.trim();
-            if (entry.equals("Keybind Viewer")) {
-                entry = HUD.ELEMENT_HOTKEYS;
-                changed = true;
+        if (elements != null) {
+            for (String name : elements.split(",")) {
+                String entry = name.trim();
+                if (entry.equals("Keybind Viewer") || entry.equals("Hotkeys")) {
+                    values.putIfAbsent("Hotkeys.enabled", "true");
+                    break;
+                }
             }
-            if (out.length() > 0) out.append(',');
-            out.append(entry);
+            values.remove("HUD.Elements");
         }
-        if (changed) values.put("HUD.Elements", out.toString());
+        if ("true".equalsIgnoreCase(values.get("HUD.Keybind Viewer"))
+                || "true".equalsIgnoreCase(values.get("Keybind Viewer.enabled"))) {
+            values.putIfAbsent("Hotkeys.enabled", "true");
+        }
+        values.remove("HUD.Keybind Viewer");
+        values.keySet().removeIf(key -> key.startsWith("Keybind Viewer."));
     }
 
     /**
@@ -481,79 +528,48 @@ public class ConfigManager {
             values.remove("HUD." + filter);
         }
         values.remove("HUD.Module List");
+        moveKey(values, "Array List.Hide Render Modules", "Array List.Hide Visuals Modules");
 
-        String right = values.get("Hud.moduleList.right");
-        if (right != null) {
-            // X is the distance from the right screen edge, so the saved corner follows a
-            // different GUI scale instead of pointing at a fixed pixel column.
-            try {
-                int width = new ScaledResolution(Minecraft.getMinecraft()).getScaledWidth();
-                int offset = Math.max(0, width - Integer.parseInt(right));
-                values.putIfAbsent("Array List.X", Integer.toString(offset));
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        copyValue(values, "Hud.moduleList.y", "Array List.Y");
+        // The list is a HUD element now, so its corner is stored with the other elements and
+        // the old pixel keys are dropped. The element starts on the same top-right corner.
         values.keySet().removeIf(key -> key.startsWith("Hud.moduleList."));
     }
 
-    /** Scaffold.Tower was a boolean before the Tower mode setting existed. */
-    private static void migrateScaffoldTower(Map<String, String> values) {
-        String raw = values.get("Scaffold.Tower");
-        if (raw == null) return;
-        if (raw.equalsIgnoreCase("true")) values.put("Scaffold.Tower", "1");
-        else if (raw.equalsIgnoreCase("false")) values.put("Scaffold.Tower", "0");
-    }
-
     /**
-     * Scaffold was recoded to OpenAdjust's settings. The old mode indices meant Normal/Legit,
-     * which do not line up with the current Normal mode, so any saved non-zero index is reset.
-     * The old Tower switch becomes the option that replaced it.
+     * Scaffold is Moon's ScaffoldWalk again. Its rows use different names and option lists
+     * from the Brutality port, so carry the shared booleans and drop the Brutality-only rows
+     * instead of leaving values that would collide with a later row of the same name.
      */
-    private static void migrateScaffoldOptions(Map<String, String> values) {
-        String mode = values.get("Scaffold.Mode");
-        if (mode != null && !"0".equals(mode)) values.put("Scaffold.Mode", "0");
+    private static void migrateScaffoldMoon(Map<String, String> values) {
+        // Older migrations stored Tower as 1/0 before it became a boolean again.
         String tower = values.get("Scaffold.Tower");
-        if (tower != null) {
-            values.put("Scaffold.Tower", "0".equals(tower) ? "false" : "true");
-        }
-    }
+        if ("1".equals(tower)) values.put("Scaffold.Tower", "true");
+        else if ("0".equals(tower)) values.put("Scaffold.Tower", "false");
 
-    /** Item Spoof became the Swapping dropdown; its two states map one to one. */
-    private static void migrateScaffoldSwap(Map<String, String> values) {
-        String raw = values.get("Scaffold.ItemSpoof");
-        if (raw == null) return;
-        values.remove("Scaffold.ItemSpoof");
-        if (values.containsKey("Scaffold.Swapping.Mode")) return;
-        values.put("Scaffold.Swapping.Mode", Boolean.parseBoolean(raw)
-                ? ScaffoldSettings.SWAP_SILENT : ScaffoldSettings.SWAP_LEGIT);
-    }
-
-    /** The recode briefly exposed Sprint as an Allow Sprint boolean; the dropdown is back. */
-    private static void migrateScaffoldSprint(Map<String, String> values) {
-        String allow = values.get("Scaffold.Allow Sprint");
-        if (allow == null) return;
-        if (!values.containsKey("Scaffold.Sprint")) {
-            values.put("Scaffold.Sprint", Boolean.parseBoolean(allow)
-                    ? ScaffoldSettings.SPRINT_NORMAL : ScaffoldSettings.SPRINT_NONE);
-        }
-        values.remove("Scaffold.Allow Sprint");
-    }
-
-    /**
-     * Telly was removed from Scaffold. In the old list Telly was index 1 and Expand index 2;
-     * after removal Expand is index 1, so old Telly must become Normal rather than silently
-     * loading as Expand.
-     */
-    private static void migrateScaffoldRemoveTelly(Map<String, String> values) {
+        // Scaffold has a Mode row again: Normal and Telly. The old list was Normal, Telly,
+        // Expand, so keep a saved Telly and fold Expand and anything else into Normal.
         String mode = values.get("Scaffold.Mode");
-        if (mode == null) return;
-        try {
-            int index = Integer.parseInt(mode);
-            if (index == 2) values.put("Scaffold.Mode", "1");
-            else if (index != 0) values.put("Scaffold.Mode", "0");
-        } catch (NumberFormatException ignored) {
+        if (mode != null) {
+            String trimmed = mode.trim();
+            boolean telly = "1".equals(trimmed) || "Telly".equalsIgnoreCase(trimmed);
+            values.put("Scaffold.Mode", telly ? "Telly" : "Normal");
         }
+
+        String[] removed = {
+                "Scaffold.Tower Center",
+                "Scaffold.Tower Speed", "Scaffold.Telly Mode", "Scaffold.Rotation Mode",
+                "Scaffold.Raycast Speed", "Scaffold.Smooth Rots", "Scaffold.Rotation Curve",
+                "Scaffold.Max Rotation Speed", "Scaffold.Min Rotation Speed",
+                "Scaffold.Pre Rotation Lead", "Scaffold.Snap Rotation",
+                "Scaffold.No Place when Snapping", "Scaffold.No Hit Check",
+                "Scaffold.Telly After Place No Hit Check", "Scaffold.Search Range",
+                "Scaffold.Search Radius", "Scaffold.Custom Timer", "Scaffold.Tower Timer Speed",
+                "Scaffold.Normal Timer Speed", "Scaffold.KeepY", "Scaffold.KeepY Only Speed",
+                "Scaffold.Intelligent Picker", "Scaffold.No Sprint", "Scaffold.Edge Safe",
+                "Scaffold.Down", "Scaffold.Jump Boost Only", "Scaffold.Blocks",
+                "Scaffold.Tower Mode"
+        };
+        for (String key : removed) values.remove(key);
     }
 
     /** Converts legacy 0..100 knockback sliders to the current -1..1 multipliers. */
@@ -571,6 +587,22 @@ public class ConfigManager {
     }
 
     /**
+     * AntiKnockback's Tick mode is InverseDelay now, and its settings use the new name in
+     * their keys. Carry a saved mode choice and the old Tick.* values over once.
+     */
+    private static void migrateAntiKnockbackInverseDelay(Map<String, String> values) {
+        if ("Tick".equals(values.get("AntiKnockback.Mode"))) {
+            values.put("AntiKnockback.Mode", AntiKnockback.MODE_INVERSE_DELAY);
+        }
+        String[] rows = {"Velocity", "Horizontal", "Vertical", "Chance", "OnlyGround",
+                "OnlyMoving"};
+        for (String row : rows) {
+            moveKey(values, "AntiKnockback.Tick." + row,
+                    "AntiKnockback.InverseDelay." + row);
+        }
+    }
+
+    /**
      * AimAssist lost a middle smoothing entry. Its old slot becomes Linear; a config that had
      * the removed mode falls back to Linear rather than silently selecting a different mode.
      */
@@ -580,22 +612,29 @@ public class ConfigManager {
     }
 
     /**
-     * AutoBlock lost Watchdog 1.12, and Watchdog 2 is Hypixel now. A config may store the old
-     * name or its slot number, so map both to the new name before the mode setting loads.
+     * AutoBlock now has only Moon's modes: Pre, Post, Watchdog, Fake, Spoof and Invalid. A
+     * config may store an old name or its slot number, so map both before the mode setting
+     * loads. Everything that has no Moon equivalent folds into Post, Moon's default.
      */
     private static void migrateAutoBlockModes(Map<String, String> values) {
         String raw = values.get("AutoBlock.Block Mode");
         if (raw == null) return;
-        String[] oldModes = {"None", "Fake", "Vanilla", "Vanilla ReBlock", "Legit", "Blink",
-                "Grim", "Old Intave", "Watchdog", "Watchdog 2", "Watchdog 1.12"};
+        String[] oldModes = {"None", "Fake", "Vanilla", "NCP", "Lag", "Rewound", "Legit",
+                "Blink", "Grim", "Intave", "Old Intave", "Pre", "Post"};
         String mode = raw;
         try {
             int index = Integer.parseInt(raw);
             if (index >= 0 && index < oldModes.length) mode = oldModes[index];
         } catch (NumberFormatException ignored) {
         }
-        if ("Watchdog 1.12".equals(mode)) mode = "Watchdog";
-        else if ("Watchdog 2".equals(mode)) mode = "Hypixel";
+        if ("Pre".equals(mode) || "Post".equals(mode) || "Fake".equals(mode)
+                || "Spoof".equals(mode) || "Invalid".equals(mode)) {
+            // Already a Moon mode.
+        } else if (mode.contains("Watchdog")) {
+            mode = "Watchdog";
+        } else {
+            mode = "Post";
+        }
         values.put("AutoBlock.Block Mode", mode);
     }
 
@@ -627,8 +666,62 @@ public class ConfigManager {
         }
     }
 
+    /** Verus added prediction checks, so the old NoFall mode is OldVerus now. */
+    private static void migrateNoFallModeNames(Map<String, String> values) {
+        if ("Verus".equals(values.get("NoFall.Mode"))) {
+            values.put("NoFall.Mode", NoFall.OLD_VERUS);
+        }
+    }
+
+    /** Old Viewmodel animation names mapped to the mode they become. */
+    private static final String[][] VIEWMODEL_OLD_NAMES = {
+            {"Stab", Viewmodel.ANIMATION_HIT},
+            {"Flip", Viewmodel.ANIMATION_SPIN},
+            {"Spin", Viewmodel.ANIMATION_STANDARD},
+            {"Impact", Viewmodel.ANIMATION_STANDARD},
+            {"Eat", Viewmodel.ANIMATION_STANDARD}
+    };
+
+    /**
+     * Old Viewmodel animation slots mapped to the mode they become. Configs written before
+     * mode names holds the index. Slot 1 was the removed timer Spin, 2 was Stab, 3 to 9 were
+     * the Moon modes, 10 was Flip, and 11 and 12 were Impact and Eat.
+     */
+    private static final String[] VIEWMODEL_OLD_SLOTS = {
+            Viewmodel.ANIMATION_STANDARD, Viewmodel.ANIMATION_STANDARD, Viewmodel.ANIMATION_HIT,
+            Viewmodel.ANIMATION_V18, Viewmodel.ANIMATION_V17, Viewmodel.ANIMATION_SLIDE,
+            Viewmodel.ANIMATION_XIV, Viewmodel.ANIMATION_EXHIBITION,
+            Viewmodel.ANIMATION_OLD_EXHIBITION, Viewmodel.ANIMATION_WINGY,
+            Viewmodel.ANIMATION_SPIN, Viewmodel.ANIMATION_STANDARD,
+            Viewmodel.ANIMATION_STANDARD
+    };
+
+    /**
+     * Viewmodel removed its timer Spin, Impact and Eat animations, Stab is Hit now, and Flip took
+     * the Spin name. Carry saved names and old numeric slots over so a config keeps its mode.
+     */
+    private static void migrateViewmodelAnimations(Map<String, String> values) {
+        String raw = values.get("Viewmodel.Animations");
+        if (raw == null) return;
+        String mode = raw.trim();
+        for (String[] row : VIEWMODEL_OLD_NAMES) {
+            if (row[0].equals(mode)) {
+                values.put("Viewmodel.Animations", row[1]);
+                return;
+            }
+        }
+        try {
+            int index = Integer.parseInt(mode);
+            values.put("Viewmodel.Animations",
+                    index >= 0 && index < VIEWMODEL_OLD_SLOTS.length
+                            ? VIEWMODEL_OLD_SLOTS[index] : Viewmodel.ANIMATION_STANDARD);
+        } catch (NumberFormatException ignored) {
+        }
+    }
+
     public void load(ModuleManager modules, HudManager hud) {
-        File source = file.exists() ? file : legacyFile;
+        File source = file.exists() ? file
+                : legacyFile.exists() ? legacyFile : olderLegacyFile;
         if (!source.exists()) return;
         Map<String, String> values = new HashMap<>();
         try {
@@ -652,24 +745,24 @@ public class ConfigManager {
             }
         }
 
-        String accent = values.get("twocrit.accent");
+        String accent = values.get("lolcheats.accent");
         // The default accent moved from the old blue to red; only carry configs that never
         // changed it. Saving with the new version stops a deliberate 1B395C from being reset.
         if (accent != null && configVersion < 2 && accent.equalsIgnoreCase("1B395C")) {
             accent = "FF5555";
-            values.put("twocrit.accent", accent);
+            values.put("lolcheats.accent", accent);
         }
         // The shipped accent then moved from red to the reference menu's periwinkle. Follow it
         // only for configs still on the old default; a deliberately chosen colour is kept.
         if (accent != null && configVersion < 6 && accent.equalsIgnoreCase("FF5555")) {
             accent = "425AD2";
-            values.put("twocrit.accent", accent);
+            values.put("lolcheats.accent", accent);
         }
         // And now to banana amber, the client's own gold. Same rule: only configs that never
         // changed the shipped default follow it, so a hand-picked colour stays put.
         if (accent != null && configVersion < 7 && accent.equalsIgnoreCase("425AD2")) {
             accent = "F0A612";
-            values.put("twocrit.accent", accent);
+            values.put("lolcheats.accent", accent);
         }
         if (accent != null) {
             try {
@@ -677,20 +770,11 @@ public class ConfigManager {
             } catch (NumberFormatException ignored) {
             }
         }
-        String rainbow = values.get("twocrit.rainbow");
+        String rainbow = values.get("lolcheats.rainbow");
         if (rainbow != null) {
             CommandManager.rainbow = rainbow.equalsIgnoreCase("true");
         }
 
-        // Renamed modules keep their old settings and binds.
-        // AutoSprint is the current name after the rename, so it must overwrite stale Sprint
-        // keys from before that rename. Sprint-only settings AutoSprint never had are kept.
-        for (Map.Entry<String, String> entry : new ArrayList<>(values.entrySet())) {
-            if (entry.getKey().startsWith("AutoSprint.")) {
-                values.put("Sprint." + entry.getKey().substring("AutoSprint.".length()),
-                        entry.getValue());
-            }
-        }
         // NoClickDelay is a DelayRemovers toggle now. Carry its toggle, bind, favourite and
         // click setting to the new module, then drop the old keys.
         migrateRenamedModule(values, "No Click Delay", "NoClickDelay");
@@ -706,20 +790,14 @@ public class ConfigManager {
         copyValue(values, "Hud.targetHud.y", "Hud.targetInfo.y");
         copyValue(values, "TargetHUD.Scale", "Hud.targetInfo.scale");
         moveRenamedModule(values, "TargetHUD", "TargetInfo");
-        // Chams is part of ESP now; carry its old toggle and colour into the merged module.
-        copyValue(values, "Chams.enabled", "ESP.Chams");
-        copyValue(values, "Chams.Color", "ESP.Chams Color");
-        values.keySet().removeIf(key -> key.startsWith("Chams."));
+        // NameProtect is StreamerMode now. Keep its toggle, bind and settings.
+        if (configVersion < 48) moveRenamedModule(values, "NameProtect", "StreamerMode");
         // The Interface module became GUI, then HUD. Both old prefixes still populate the
         // HUD settings; GUI wins if a config happens to contain both.
         migrateRenamedModule(values, "GUI", "HUD");
         migrateRenamedModule(values, "Interface", "HUD");
         migrateTweaksModules(values);
         migrateAnticheat(values);
-        // Hotkeys (formerly Keybind Viewer) used to be its own module; it is a HUD toggle now.
-        if ("true".equalsIgnoreCase(values.get("Keybind Viewer.enabled"))) {
-            values.putIfAbsent("HUD.Keybind Viewer", "true");
-        }
         // The HUD's Panel Mode dropdown was renamed to Background; keep the saved choice.
         copyValue(values, "HUD.Panel Mode", "HUD.Background");
         // Backtrack briefly carried the KBDelay name; those keys belong to Backtrack again.
@@ -730,14 +808,11 @@ public class ConfigManager {
         // measured from the player, while Legit now sneaks at the block edge, so it has no
         // equivalent and the new Edge Lookahead keeps its default.
         migrateRenamedModule(values, "LegitScaffold", "Eagle");
-        // BlockOverlay is Block ESP now, and BedESP is gone because the overlay's Beds toggle
-        // draws it. Carry an enabled BedESP over as Beds before the overlay's keys move, so
-        // its old Beds value cannot turn the carried toggle back off.
-        if ("true".equalsIgnoreCase(values.get("BedESP.enabled"))) {
-            values.putIfAbsent("BlockESP.Beds", "true");
-        }
-        values.keySet().removeIf(key -> key.startsWith("BedESP."));
+        // BlockOverlay is BlockESP in old configs. Move it first so the split sees the merged
+        // keys. The split then turns the old Containers, Beds and Obsidian toggles into the
+        // enabled state of ChestESP and BedESP.
         moveRenamedModule(values, "BlockOverlay", "BlockESP");
+        if (configVersion < 41) migrateBlockEspSplit(values);
 
         // Speed's mode slot 2 held the removed HurtBoost; LowHop was added there in v3.
         if (configVersion < 3 && "2".equals(values.get("Speed.Mode"))) {
@@ -782,10 +857,18 @@ public class ConfigManager {
             values.putIfAbsent("KillAura.Hostile", "true");
         }
 
-        // AntiKnockback is now Velocity. Carry its settings, bind, HUD visibility and old
-        // Edit mode name across before applying the multiplier migration.
+        // Velocity is AntiKnockback again. Old AntiKnockback keys were moved to Velocity
+        // before this version, so normalize both prefixes, apply the old Edit and scale
+        // migrations once, then move everything back to AntiKnockback.
         moveRenamedModule(values, "AntiKnockback", "Velocity");
         if ("Edit".equals(values.get("Velocity.Mode"))) {
+            values.put("Velocity.Mode", "Standard");
+        }
+        // AAC and Karhu were removed; keep a saved choice on a working mode. Old configs may
+        // hold their names or the old option indexes (8 = AAC, 9 = Karhu).
+        String velocityMode = values.get("Velocity.Mode");
+        if ("AAC".equals(velocityMode) || "Karhu".equals(velocityMode)
+                || "8".equals(velocityMode) || "9".equals(velocityMode)) {
             values.put("Velocity.Mode", "Standard");
         }
         // Velocity's knockback multipliers used to be stored as 0..100 percentages.
@@ -802,35 +885,55 @@ public class ConfigManager {
             } catch (NumberFormatException ignored) {
             }
         }
-        // Only pre-v12 configs stored the old Tower index; current configs store a boolean.
-        if (configVersion < 12) migrateScaffoldTower(values);
-        if (configVersion < 12) migrateScaffoldOptions(values);
-        if (configVersion < 15) migrateScaffoldRemoveTelly(values);
+        moveRenamedModule(values, "Velocity", "AntiKnockback");
+        if (configVersion < 47) migrateAntiKnockbackInverseDelay(values);
         if (configVersion < 24) migrateRemovedSmoothingModes(values);
-        if (configVersion < 23) migrateLeftClickerTrigger(values);
-        if (configVersion < 22) migrateHudElements(values);
-        migrateHotkeysName(values);
+        if (configVersion < 23) migrateAutoClickerTrigger(values);
+        migrateHotkeysModule(values);
         migrateArrayList(values);
+        // PlayerFreeze is retired; its saved keys have no module any more.
+        values.keySet().removeIf(key -> key.startsWith("PlayerFreeze."));
         if (configVersion < 18) migrateRemovedModeEntries(values);
+        if (configVersion < 35) migrateNoFallModeNames(values);
         // The module is Scaffold again. Move everything written under Bridge, including the
         // block-counter HUD position, so a config keeps working.
         if (configVersion < 21) {
             moveRenamedModule(values, "Bridge", "Scaffold");
             moveRenamedModule(values, "Hud.bridgeBlocks", "Hud.scaffoldBlocks");
         }
-        // Run after the Bridge rename so a config that predates it still finds the old key.
-        migrateScaffoldSprint(values);
-        migrateScaffoldSwap(values);
-        // Eagle's edge guard is now Scaffold's Legit mode. Fill these after Bridge's keys
-        // have moved, so a config that already had its own gates keeps them.
-        copyValue(values, "Eagle.While Sneaking", "Scaffold.While Sneaking");
-        copyValue(values, "Eagle.While In Air", "Scaffold.While In Air");
+        // The Moon Scaffold is back. Keep the rows both modules share and drop the rest.
+        if (configVersion < 40) migrateScaffoldMoon(values);
+        // Flight's Rewound moved from Rise's 0.8..2.0 speed and timer duration to
+        // LiquidBounce's 3.5..5.5 speed and Boost Ticks. A saved 1.2 would sit below the new
+        // slider and fly far slower than the port, so start those configs at the new default.
+        if (configVersion < 39) {
+            String oldRewoundSpeed = values.get("Flight.Speed");
+            if (oldRewoundSpeed != null) {
+                try {
+                    if (Double.parseDouble(oldRewoundSpeed) < 3.5D) {
+                        values.put("Flight.Speed", "4.2");
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            values.put("Flight.Boost Timer", "2.0");
+        }
         // KillAura and LeftClicker use a CPS range instead of a single number; RightClicker's
         // CPS control is now the same two-handle slider. A single CPS becomes a range whose
         // ends meet, which preserves its old fixed value.
         migrateSingleToRange(values, "KillAura.CPS");
         migrateSingleToRange(values, "LeftClicker.CPS");
         migrateSingleToRange(values, "RightClicker.CPS");
+        // Breaker, Sprint and LeftClicker are Nuker, AutoSprint and AutoClicker now.
+        moveRenamedModule(values, "Breaker", "Nuker");
+        moveRenamedModule(values, "Sprint", "AutoSprint");
+        moveRenamedModule(values, "LeftClicker", "AutoClicker");
+        // Ambience is TimeChanger now. Its sky rows have no replacement and are dropped.
+        moveRenamedModule(values, "Ambience", "TimeChanger");
+        // ESP is PlayerESP now.
+        moveRenamedModule(values, "ESP", "PlayerESP");
+        migratePlayerChams(values);
+        migrateChestStealerMoveMode(values);
         // Timer's single Speed is Classic mode's speed now. The module used to have no mode
         // choice, so a config written before v14 keeps its number in Classic.
         if (configVersion < 14) {
@@ -858,10 +961,38 @@ public class ConfigManager {
             }
         }
 
-        if (configVersion < 33) migrateAutoBlockModes(values);
+        // NoFall's ground spoof must start below the 1.8.9 three-block damage line, so its
+        // Fall Distance slider now ends at 2.0 blocks. Keep old saved values in that range.
+        String noFallFallDistance = values.get("NoFall.FallDistance");
+        if (noFallFallDistance != null) {
+            try {
+                if (Double.parseDouble(noFallFallDistance) > 2.0D) {
+                    values.put("NoFall.FallDistance", "2.0");
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (configVersion < 34) migrateAutoBlockModes(values);
         if (configVersion < 30) migrateTargets(values);
+        // KillAura is Aura now. Move every key after the migrations above, so an old config
+        // keeps its rotations, CPS and target rows on the renamed module.
+        moveRenamedModule(values, "KillAura", "Aura");
+        // The settings that named the module changed with it. Keep a saved value.
+        copyValue(values, "Criticals.OnlyKillAuraTarget", "Criticals.OnlyAuraTarget");
+        copyValue(values, "AutoTool.Only when KillAura Target", "AutoTool.Only when Aura Target");
+        copyValue(values, "AutoBlock.Only when KillAura Target", "AutoBlock.Only when Aura Target");
+        copyValue(values, "TickBase.Only With KillAura", "TickBase.Only With Aura");
         // Shared filters are ready before any module's onEnable runs.
         loadTargets(values);
+
+        if (configVersion < 46) migrateViewmodelAnimations(values);
+
+        // The Panel style is gone. Configs saved on it open the ClickGUI columns instead;
+        // the old numeric slot 1 meant Panel before mode names were stored.
+        String guiStyle = values.get("HUD.GUI Style");
+        if ("Panel".equals(guiStyle) || (configVersion < 45 && "1".equals(guiStyle))) {
+            values.put("HUD.GUI Style", HUD.GUI_STYLE_CLICKGUI);
+        }
 
         for (Module module : modules.getModules()) {
             String bindMode = values.get(module.getName() + ".bindMode");
@@ -875,7 +1006,7 @@ public class ConfigManager {
                 module.setEnabled(enabled.equalsIgnoreCase("true"));
             }
             String key = values.get(module.getName() + ".key");
-            if (key != null) {
+            if (key != null && module.canBind()) {
                 try {
                     module.setKey(Integer.parseInt(key));
                 } catch (NumberFormatException ignored) {
@@ -889,7 +1020,7 @@ public class ConfigManager {
 
         if (hud != null) loadHud(values, hud);
 
-        // The accent lives on HUD again. Older configs may only have twocrit.accent, and
+        // The accent lives on HUD again. Older configs may only have the brand accent key, and
         // configs written while the row was on ClickGUI have ClickGUI.Accent, so carry either
         // value into the HUD row instead of letting its default overwrite a hand-picked colour.
         HUD hudModule = HUD.get();

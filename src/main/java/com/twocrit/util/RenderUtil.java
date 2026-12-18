@@ -129,6 +129,9 @@ public class RenderUtil {
         GlState previous = saveGlState();
         try {
             mc.getTextureManager().bindTexture(texture);
+            // Icon art has hard alpha edges; linear sampling keeps small rows smooth.
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
             GlStateManager.enableTexture2D();
             GlStateManager.enableBlend();
             GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA,
@@ -527,36 +530,8 @@ public class RenderUtil {
         return (faded << 24) | (color & 0xFFFFFF);
     }
 
-    /** Query drawn as a highlight behind every matching label while the panels are drawn. */
-    private static String highlightQuery;
-
-    /** Sets (or clears, with null) the substring the ClickGUI highlights in panel text. */
-    public static void setSearchHighlight(String query) {
-        highlightQuery = query == null || query.isEmpty()
-                ? null : query.toLowerCase(java.util.Locale.ROOT);
-    }
-
     /** Tahoma text for the ClickGUI, matching Adjust's UI face. */
     public static void drawGuiString(String text, float x, float y, int color) {
-        if (highlightQuery == null || text == null || text.isEmpty()) {
-            GuiFont.drawString(text, x, y, withUiAlpha(color, true), false, guiTextScale);
-            return;
-        }
-
-        // A translucent band behind every occurrence, measured with the same face and scale
-        // the text itself uses, so the highlight lines up at both row sizes.
-        float height = GuiFont.height(guiTextScale) + 2f;
-        String lower = text.toLowerCase(java.util.Locale.ROOT);
-        int from = 0;
-        while (true) {
-            int index = lower.indexOf(highlightQuery, from);
-            if (index < 0) break;
-            float start = x + GuiFont.width(text.substring(0, index), false, guiTextScale);
-            float width = GuiFont.width(text.substring(index, index + highlightQuery.length()),
-                    false, guiTextScale);
-            drawRect(start - 1f, y - 1f, width + 2f, height, 0x45FFFFFF);
-            from = index + highlightQuery.length();
-        }
         GuiFont.drawString(text, x, y, withUiAlpha(color, true), false, guiTextScale);
     }
 

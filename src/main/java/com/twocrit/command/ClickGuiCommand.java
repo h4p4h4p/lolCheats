@@ -1,7 +1,6 @@
 package com.twocrit.command;
 
 import com.twocrit.TwoCrit;
-import com.twocrit.gui.ClickGUI;
 import net.minecraft.client.Minecraft;
 
 public class ClickGuiCommand extends ChatCommand {
@@ -19,9 +18,9 @@ public class ClickGuiCommand extends ChatCommand {
     public void execute(String[] args) {
         Minecraft mc = Minecraft.getMinecraft();
         mc.addScheduledTask(() -> {
-            if (mc.currentScreen instanceof ClickGUI) return;
-            if (TwoCrit.INSTANCE == null || TwoCrit.INSTANCE.clickGui == null) return;
-            mc.displayGuiScreen(TwoCrit.INSTANCE.clickGui);
+            if (TwoCrit.isClickGuiScreen(mc.currentScreen)) return;
+            if (TwoCrit.INSTANCE == null) return;
+            TwoCrit.INSTANCE.openClickGui();
         });
     }
 }

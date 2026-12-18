@@ -32,7 +32,7 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
  * the configured delay, and the module stops restoring if another module or the player has
  * already moved the slot.</p>
  *
- * <p>KillAura and LeftClicker call {@link #prepareForAttack(EntityLivingBase)} immediately
+ * <p>Aura and AutoClicker call {@link #prepareForAttack(EntityLivingBase)} immediately
  * before the attack packet is built; ordinary vanilla clicks are covered by the client tick.
  * Scaffold's silent block slot owns the server slot while it is active, so this module stands
  * down then rather than fighting it.</p>
@@ -45,8 +45,8 @@ public class AutoTool extends Module {
     private final BooleanSetting toolsSetting = new BooleanSetting("Tools", true);
     private final SliderSetting delaySetting =
             new SliderSetting("Restore Delay (ticks)", "Restore Delay", 4.0D, 0.0D, 20.0D, 1.0D);
-    private final BooleanSetting onlyKillAuraTargetSetting =
-            new BooleanSetting("Only when KillAura Target", false);
+    private final BooleanSetting onlyAuraTargetSetting =
+            new BooleanSetting("Only when Aura Target", false);
 
     private final Minecraft mc = Minecraft.getMinecraft();
 
@@ -59,12 +59,12 @@ public class AutoTool extends Module {
         settings.add(weaponsSetting);
         settings.add(toolsSetting);
         settings.add(delaySetting);
-        settings.add(onlyKillAuraTargetSetting);
+        settings.add(onlyAuraTargetSetting);
         instance = this;
         MinecraftForge.EVENT_BUS.register(this);
     }
 
-    /** Called from KillAura and LeftClicker before the C02 is built. */
+    /** Called from Aura and AutoClicker before the C02 is built. */
     public static void prepareForAttack(EntityLivingBase target) {
         AutoTool module = instance;
         if (module != null && module.isEnabled()) module.prepareWeapon(target);
@@ -86,7 +86,7 @@ public class AutoTool extends Module {
             return;
         }
 
-        // Cover vanilla clicks that do not go through KillAura or LeftClicker. The next
+        // Cover vanilla clicks that do not go through Aura or AutoClicker. The next
         // attackEntity call will see the strongest weapon already selected.
         if (weaponsSetting.getValue() && mc.gameSettings.keyBindAttack.isKeyDown()
                 && mc.objectMouseOver != null
@@ -107,8 +107,8 @@ public class AutoTool extends Module {
             return;
         }
         if (SlotSpoofer.active()) return;
-        if (onlyKillAuraTargetSetting.getValue()) {
-            KillAura aura = KillAura.instance();
+        if (onlyAuraTargetSetting.getValue()) {
+            Aura aura = Aura.instance();
             if (aura == null || !aura.isEnabled() || aura.getTarget() != target) return;
         }
 
@@ -176,7 +176,7 @@ public class AutoTool extends Module {
                 || over.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK)) {
             return true;
         }
-        KillAura aura = KillAura.instance();
+        Aura aura = Aura.instance();
         return aura != null && aura.isEnabled() && aura.getTarget() != null;
     }
 

@@ -1,20 +1,122 @@
 # Changelog
 
-## 0.4-beta
+## 0.5
 
+- Added Camera's Smooth dropdown with a Smooth toggle and X Smooth and Y Smooth sliders. Smooth eases the rendered camera view on each axis without changing the player's real rotation or sent look packets.
+- Replaced KillMessage's messages with the lolCheats lines. Added the Special toggle for Special-only messages with `{random_module}`, plus the built-in secret messages for The_Bi11iona1re and BrayHax.
+- Fixed Scaffold's Silent movement correction. The aim solved after a walk now waits for the next walk, and each movement packet repeats the aim its own walk used. Scaffold places after the movement packet, so the server has the moved position when the click arrives. Silent input now takes fresh jump and sneak key samples, so Scaffold's sneak and MoveFix's sneak speed no longer lag one tick.
+- Renamed ChestStealer's Full Move Mode to Blatant. Old configs keep the mode.
+- Removed Aura's Attack At and Swing Range settings. Aura always attacks on the rotation the last movement packet sent, and it no longer swings at targets outside attack reach.
+- Fixed NoFall on 1.8.9. Ground spoofing now starts two blocks into a fall, after movement and before the server's three-block fall damage line. Packet and Watchdog Packet send a ground position packet before the vanilla movement packet, and Packet Jump sends that ground packet and its upward packet before landing.
+- Removed HurtCamera. Camera replaces it with Hurt Shake and View Clip toggles; configs that had HurtCamera, NoHurtCam or the old Tweaks hurt settings move to Camera with vanilla hurt shake off.
+- Added PlayerChams as its own Visuals module and removed the Chams toggle and colour from PlayerESP. It has Radium's Chams options: V-Color Mode and O-Color Mode (Color, Rainbow, Pulsing), Visible Alpha and Occluded Alpha, V-Color, O-Color, V-Color-2 and O-Color-2, Occluded Flat, Visible Flat, Tex Occluded, Tex Visible, Hurt Effect with Hurt Style (Old, New, Color) and Hurt Color, and Hands with Hands Color. Old Chams and PlayerESP Chams settings move to PlayerChams.
+- Added Adapt Speed and Active, Dormant and Invalid point colours to TargetStrafe.
+- Added WorldTint with a Light Map colour, which tints the world light map the way Radium's WorldColor does.
+- Added ChatBypass, which puts an invisible separator between the characters of outgoing chat messages and leaves commands alone.
+- Added PacketGraph, a Visuals module with a draggable and scalable HUD panel. It counts incoming and outgoing packets through PacketBus, draws a live graph over the History window, shows packets per second, and shows a LAG badge when the server stops sending packets for 1.5 seconds.
+- Added TargetStrafe's Target Mode (Aura Only and Nearby with Range), Path Mode (Normal and Adaptive with a 0.4 block wall margin), Behind with Behind Offset, Anti-Stuck and Anti-Void.
+- Renamed NameProtect to StreamerMode. Its settings are unchanged, and old configs keep them.
+- Replaced the ClickGUI switch toggles for true or false settings with checkmarks. ClickGUI multi-select dropdown rows now use the same checkmark box instead of a filled square with a white dot.
+- Renamed AntiKnockback's Tick mode to InverseDelay. Its settings are InverseDelay Velocity, InverseDelay Horizontal, InverseDelay Vertical, InverseDelay Chance, InverseDelay Only on Ground and InverseDelay Only while Moving. Old configs keep the mode and its settings.
+- Rebuilt AntiKnockback's Jump Reset mode from OpenAugustus's Legit velocity mode. It now jumps from the movement input on a hurt tick, with Jump In Inventory, Jump Delay Mode (IntervalDelay, Chance, DynamicChance), Jump Interval, Tick Delay Between Jumps, Jump Chance, Dynamic Chance, Fail Jump with Fail Jump Delay, In Reach Distance and Target In Reach Tick Offset, Check Fall Damage, Fall Distance, Fall Distance Buffer Size, Not While Speed, Not While Jump Boost and Debug settings. Standard and Dynamic keep their old settings.
+- Changed Viewmodel's animations: Stab is Hit now, Flip is Spin now, and the old Spin, Impact and Eat modes are gone. Old configs move Stab to Hit and Flip to Spin; configs on Spin, Impact or Eat move to Standard.
+- Removed the Panel GUI style, along with its search box and favourites-only filter. GUI Style now has ClickGUI and ImGui only, and configs saved on Panel open ClickGUI.
+- Renamed the client to lolCheats. Old configs, accounts, friends and local config files still load.
+- Added FastLadder, with Motion, Position, Verus and Vulcan modes, a Timer setting, Stop On End and Vines.
+- Added Parkour, with an automatic edge jump and a Diagonal mode with Mouse Sensitivity snapping.
+- Added HeadHitter, with Only While Moving, Only While Jumping, Not While Sneaking, Not While Scaffold and In Inventory settings.
+- Added LagRange, with Predict Ticks, Ticks, Stop, STap, target filters, delays, Stop Early and debug boxes.
+- Renamed Velocity back to AntiKnockback. Old configs keep their settings. Removed the AAC and Karhu modes.
+- Added Tick mode settings to AntiKnockback: Tick Chance, Tick Horizontal, Tick Vertical, Tick Only on Ground and Tick Only while Moving. Tick mode now shapes knockback on its own tick instead of also applying the Standard multipliers.
+- Renamed the Render category to Visuals. The Array List filter is Hide Visuals Modules now, and old configs keep their saved value.
+- Added the new Combat, Movement, Player and Visuals category icons and the new pixel-art lolCheats logo. Icons now show in the sidebar, ImGui tabs and column headers, and the menu title bars show the sparkle mark from the logo.
+- Split Hotkeys out of the HUD as its own module. It keeps its saved position and has its own toggle and bind. Like Array List and TargetInfo, it still draws through the HUD module.
+- Removed the HUD's Watermark, FPS Counter, BPS Counter, Ping, TPS, Armor, Potions and Keystrokes elements, the Elements selector and the custom text lines. HUD keeps its menu, panel, accent and spacing settings.
+- Increased the client text size so HUD and menu text is easier to read.
+- Switched the client UI font from Cascadia Mono to Chakra Petch. The bundled face and its OFL licence sit next to the old one.
+- Renamed ESP to PlayerESP. Old configs keep their settings and binds.
+- Fixed Scaffold's Telly mode: it now jumps on its own while you move, so the sprint-jump bridge starts without pressing the jump key.
+- Removed Backtrack's Show Trail setting and the fading position trail. The real-position marker stays.
+- Renamed Ambience to TimeChanger. Removed the sky colour, sky strength and sky overlay. Added a Time slider that holds the client world time and restores it when the module is off.
+- Renamed Breaker to Nuker, Sprint to AutoSprint, and LeftClicker to AutoClicker. Split BlockESP back into ChestESP and BedESP. Old configs keep their settings and binds.
+- Added AntiVoid's TPBack mode. It holds no packets. When a fall into the void passes Max Fall Distance, it teleports the player back to the last place where they stood on the ground.
+- Added InventoryClicker. While you hold left click in your inventory or a chest menu, it clicks the slot under the cursor at the set CPS. Bedwars shop items are chest slots, so holding the button buys again and again. Quick Move, or a held Shift, sends quick-move clicks, and it waits while you carry a stack on the cursor.
+- Rebuilt the ImGui GUI style after Dear ImGui's default dark theme: a slate-blue title bar with a close box, a wrapping tab bar with a bright active tab, collapsing module headers with a 15-pixel checkbox, near-black frames, ImGui checkboxes, sliders, combo boxes and buttons, and a 14-pixel scrollbar. The window aligns to whole pixels, so its border and frames stay sharp.
+- Fixed ChestStealer's Throw Away Duplicates. With it on, the module now leaves a chest stack in the chest when taking it would add a second copy of an item you already carry. A stack that still fits in a carried stack merges and is taken. Before, the toggle only dropped blacklisted items from the inventory, so duplicates still went in.
+- Rebuilt Scaffold's NCP tower from Rise 6.1.30. It sends an item-only C08 each tower tick, gives 0.42 upward speed only when the feet sit on a whole block, and snaps you back onto the block when you are just above it. It needs a block within two blocks of you.
+- Added Scaffold's Mode row. Normal bridges as before. Telly is for sprint-jump bridging: it does not place on the takeoff tick, then tries one block a tick under you while you move in the air, and still catches a walk off an edge like Normal. Turn on Allow sprinting for full sprint jumps.
+- Added Blink's Stop Incoming Packets dropdown. KeepAlives drops S00, Velocity drops your own S12 knockback and S27 explosions, Enemies drops other players' S14 moves and S18 teleports, and Teleports drops S08. Nothing is stopped until a row is picked; KeepAlives held too long times the connection out.
+- Added Viewmodel's Spin animation. Spin turns the held item once on each swing.
+- Added Scaffold's Tower When row. Moving towers while a walk key is held, and Jumping towers while the jump key is held. NCP now keeps Rise's floor snap, so it rises a whole block at a time.
+- Added Moon Client's block animation modes to Viewmodel's Animations list: 1.8, 1.7, Slide, XIV, Exhibition, Old Exhibition and Wingy. Each one changes the sword block pose; Standard, Hit and Spin stay.
+- Scaffold: removed the Correct movement row and now uses MoveFix's Silent correction when MoveFix is on. Scaffold now finds its block after the player moves in the tick, so it no longer misses the first air cell and places a tick late. The target keeps the last grounded level, so a small fall does not move it one block down, and any found block now gets an aim, including Box edge detection.
+- Fixed Motion Blur drawing over the HUD and GUI. It now blends the trail into the world image only, before the hand, HUD and screens are drawn, and it stops while a screen is open.
+- Added MB3, MB4 and MB5 as module binds and macro keys. Click a bind row, then press the wheel or a side button; `%bind add <module> MB3 <toggle|hold>` works too. The bind row, Hotkeys list and `%bindlist` show MB3, MB4 or MB5.
+- Recoded Scaffold again, this time as Moon Client 4.1.1's ScaffoldWalk itself, replacing the Brutality port. The module now has Moon's rows only: Edge detection and box size, Search radius, Switch to block and Switch silently, Tower with Hypixel or NCP, Maintain same y, Allow sprinting with Sprint mode and Slow Sprint, Un-sprint on place, Breezly pattern and delay, Safe-walk mode, Correct movement, Limit speed, Sneak methods, Swing after place, Raytrace, Miss and Double click chances, Rotate, Back on start, Keep rotation, Only rotate if required, Middle point, Use sensitivity, Rotation Mode and Rotation Speed. The level and support tests, finder, five rotation modes, three-attempt placement, sneak timer, both towers, sprint speeds and Breezly keys are Moon's. Old Brutality Scaffold keys are ignored.
+- Rebuilt Step's NCP mode from Moon Client 4.1.1. It raises the step height to NCP Height (1.5 by default, 1.0-3.0), waits 100 ms between steps, and sends Moon's on-ground position ladder from the old position after a climb. Smooth drops the timer to 0.21-0.4 for 65 ms. Step now has only Vanilla and NCP; Watchdog, Verus, Vulcan and Matrix are gone.
+- Fixed AutoBlock's Animation setting. The client-only sword use was dropped each tick because the use key was up, so the blockhit pose and swing never showed. It now holds the use key until the block ends.
+- Added the GUI Style setting to HUD's Appearance group. ClickGUI is the draggable column menu and ImGui is a flat list drawn again each frame. The GUI key and the clickgui command open the selected style. In the column style, the Targets filters sit under Friends, so the row stays seven plates wide.
+- Added Aura's Attack At, Attack Type and Through Walls. Attack At picks Pre or Post; Post sends the hit after the movement packet. Attack Type picks Single, which holds one target, or Switch, which keeps the Max Targets cycle. Through Walls adds a Walls Range from 3.0 to 6.0 for targets behind a wall.
+- Hid the arm in Viewmodel's Hit animation. The sword is still pushed forward; only the hand is gone.
+- Fixed a Scaffold crash after a successful placement. The right-click fires Forge events that can clear the target before the click returns, so Scaffold now keeps the target it started with and uses it to the end of the click.
+- Rebuilt AutoBlock around Moon's blocking modes: Pre, Post, Watchdog, Fake, Spoof and Invalid. The older modes and their settings are gone, along with the Blink HUD row and Blink packet queue. Pre and Post keep their place.
+- Removed Backtrack's Ignore Teammates and Ignore Friends rows. The shared Targets filters now decide those players.
+- Removed the module keybind from Macros. It has no Keybind row, and the binding command, config and Hotkeys list no longer accept it. The three macro key slots are unchanged.
+- Rebuilt Backtrack from Moon's and Brutality's modules. It has Pulse and Constant hold modes from Moon, a smooth delay ramp, and Brutality's Fixed and Latency delay modes, range, teammate and friend filters and KillAura Only.
+- Widened Aura's Reach to 3.0-6.0 and its Range to 3.0-8.0 in 0.5 steps. Added Swing Range (3.0-7.0, default 3.5): a target past the attack ray but inside it swings the arm without a hit.
+- Rewrote Scaffold's placement picker to Rise's: a cube scan of solid blocks in reach, the air cell next to one that is closest to the feet, then the face nearest the current yaw. The scan uses Rise's fixed five-block range and the target plane. The raycast rotation mode keeps its own search.
+- Added AutoBlock's Animation toggle. The packet modes now hold a pose-only sword use, so the block animation shows; Fake keeps its own use and hides the row.
+- Rewound flight now sends the fall-damage ritual and waits for the health drop before it moves the player. The damage and its knockback resolve first, then the staged fly starts. A ritual the server ignores gives up after 40 ticks.
+- Added SafeWalk. It stops the walk input when the next step would drop past the Max Fall Distance.
+- Added NoPush. It zeroes entity pushes and stops the slow sink in water and lava.
+- Added Macros. Three key slots send a chat line or command once per press.
+- Added AutoDisable. It turns a named module list off on a flag, a world change or a death.
+- Added NameProtect. It replaces your name, or every player's name, in incoming chat.
+- Added Unblock On Attack to AutoBlock. When it is on, a hit releases the server block and the mode sends a fresh C08 on its next pass. It is off by default.
+- Removed AutoBlock's Watchdog and Hypixel modes and their settings.
+- Switched the client UI font from Inter Medium to Cascadia Mono. The bundled face and its OFL licence sit next to the old one.
+- Added AutoBlock's Pre and Post modes from Moon Client. Pre sends the C08 before the movement packet; Post sends it after the movement packet. Both hold the block while a threat is in range.
+- Fixed Scaffold's Tower. A tower jump now targets the cell the feet just left instead of a frozen level, and the Telly fall guard no longer cancels the tower click. The Debug readout also shows the feet height and whether the placement guard is blocking.
+- Added Scaffold's Debug setting back. It prints the mode, the target cell and face or the cell under the feet when there is no target, the aim the last movement packet carried, the camera aim, the blocks placed and available, and the last placement result, four lines a second.
+- Fixed Scaffold not placing. It no longer stops when the block under the player is solid, and Hypixel rotations place on any support in reach instead of demanding a face the player cannot see from above. Placement clicks the face the solver chose, as Brutality does.
+- Ported Brutality 2.6's Scaffold over the Moon implementation. It keeps all 31 source settings, the five rotation modes, both tower modes, Telly, KeepY, Down, Jump Boost Only, the four Edge Safe modes, the block filters and the block counter. Movement uses the source's jump, tower, KeepY and edge checks; placement uses the existing click, slot, silent aim and timer layers.
+- Fixed Scaffold crashing when it was enabled.
+- Added BrightPlayers. Player models render at full brightness in the dark; the world keeps its normal lighting.
+- Fixed BrightPlayers. It now turns the lightmap off after the entity renderer sets it, so players no longer show the normal dark lightmap.
+- Renamed KillAura to Aura. Its settings, bind and saved config keys carry over.
+- Added Aura's Noise dropdown under Rotation Smoothing: None, Normal with a light hand tremble, and Extra with a heavy one. The noise rides on the aim the packet carries and does not pull the aim off the target.
+- Dropped the old Scaffold Mode row and reset Rotation Mode and Tower Mode once for the Moon recode.
+- Recoded Scaffold from Moon Client 4.1.1's ScaffoldWalk. It now uses Moon's settings: Edge detection and box size, Search radius, Switch to block and Switch silently, Tower with Hypixel or NCP, Maintain same y, Allow sprinting with Sprint mode and Slow Sprint, Un-sprint on place, Breezly pattern, Safe-walk mode, Correct movement, Limit speed, Sneak methods and their timers, Swing after place, Raytrace, Miss and Double click chances, Rotate, Back on start, Keep rotation, Only rotate if required, Middle point, Use sensitivity, Rotation Mode and Rotation Speed. The support search, five rotation modes, tower motions, sneak triggers and click timing are Moon's. lolCheats' rotation, click, slot and render plumbing stay.
 - Added an Alt Manager button to the main menu, with offline accounts and Microsoft device-code login.
-- Split the module list out of the HUD as the new Array List module, with its own toggle, filters, position and scale.
+- Added the Array List Prefix setting. The player can choose the text between a module name and its tag, such as ` - `, ` // ` or ` [`; a bracket prefix closes after the tag.
+- Split the module list out of the HUD as the new Array List module, with its own toggle and filters. It now draws as a HUD element like TargetInfo: drag it or scale it in the HUD editor, and its position and scale save with the other elements. Its X, Y and Scale settings are gone.
 - Switched the client UI font to Inter Medium, with a cached glyph atlas and a Minecraft-font fallback.
 - Added DelayRemovers with No Click Delay and No Jump Delay toggles; the old NoClickDelay module is retired.
 - Added MotionBlur, a Brutality-style blend of the previous world frame before the HUD.
 - Recoded MoveFix to Brutality's movement correction with Only When Rotating; its Mode setting is gone.
+- Scaffold now uses MoveFix's snapped Silent correction, so the walk input stays one of the eight key directions a keyboard can make. The exact vector was not a real key combination, so Intave's key search read the walk as a move with no key pressed and flagged it. The snap can be up to 22.5 degrees off the camera.
+- Added Scaffold's Debug readout. It prints the target cell, face, rotation mode, the aim the last movement packet carried, blocks placed and the last click result, four times a second.
+- Added MoveFix's Debug readout. It prints the camera and aim yaws, the aim the last packet carried, the keys before and after the fix, and the direction the player really moved, four times a second.
+- Renamed NoFall's Verus mode to OldVerus. Verus added new prediction checks, so this mode does not work there anymore.
+- Removed KillAura's Stop on Block; while KillAura is on, the player's own entity attacks and sword blocks are ignored.
+- Removed AutoBlock's Vanilla ReBlock. Vanilla now matches Brutality's block: a use packet on every tick, released before each hit and re-armed after it.
+- AutoBlock's Intave mode now stops the player from sprinting while a block is wanted. The sprint key, the sprint flag, vanilla's double-tap timer and the Sprint module all stay off.
+- ESP now skips players who left the server instead of leaving a box over their last position.
 - Removed the Notifications module; Flight status text prints to chat again.
 - KillAura's silent aim now returns to the camera through the rotation smoothing instead of snapping back.
-- Added the Theme section with a preview plate for the future `theme.png` artwork.
 - Replaced TargetHUD with TargetInfo: KillAura target, 400 ms hold, 400 ms fade, Modern and Legacy modes, W/L status, smoothed health and optional traditional health color.
+- TargetInfo's W/L letter now accounts for armor. It compares the damage each side can still take, with 4% less per armor point.
 - Added per-element HUD scaling. Drag the bottom-right corner in the HUD editor; scale is saved per element.
 - Added AutoBlock's optional random C09 slot swap before the Hypixel C07 packet.
-- Ported Flight Rewound from LiquidBounce.
+- Recoded Flight's Rewound mode from LiquidBounce's current FlyRewound. It keeps the staged launch, self-damage ritual, speed decay, set-back reset, velocity cancel, ground nudge, Boost Timer/Boost Ticks ramp and optional base Timer, with the old Rise phase machine and its settings removed.
+- Added Speed's NCP hClip mode from Moon Client 4.1.2. It clips 0.4 blocks forward on the ground (0.45 with Speed), sends the clipped position, jumps, starts at Moon's ground speed, then decays the air speed by 158. It includes Moon's Lower Jump Motion and Fast Fall switches.
+- Added ChestStealer's `Throw Out If Better Item` toggle. It drops a worse matching weapon, tool or armor piece when the chest has a better one, then takes that upgrade on the next tick.
+- Added the Curves rotation smoothing mode to Aura and AimAssist, based on ABCurves. It follows a curved path, smooths the path with a triangular filter and releases whole mouse counts through a hysteretic accumulator.
+- Added a WTap mode to MoreKB. It holds the forward and sprint keys off for one walk after a landed hit, then gives them back the way a real W-tap does.
+- Added AutoRespawn. It sends the respawn request once per death and closes the death screen, like the vanilla Respawn button.
+- Added ItemESP. It boxes dropped items inside the set range and shows the item name and stack size above the box.
+- Nametags now keep one world size like vanilla nametags, so a tag gets smaller with distance. The old Auto Scale row is now Distance Scale; its saved value carries over.
+- Added TargetStrafe from Moon Client 4.1.2. It circles Aura's current target at the set radius and point count, flips direction when the next point is blocked, and lets the left and right keys pick the way round. Space Required limits it to jumps, and Draw Points shows the blocked, valid and chosen points.
 
 ## 0.3
 
@@ -34,4 +136,4 @@
 
 ## 0.1
 
-- Initial TwoCrit release with the combat, movement, player, render, and HUD modules.
+- Initial lolCheats release with the combat, movement, player, render, and HUD modules.

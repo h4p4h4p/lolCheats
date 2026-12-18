@@ -24,10 +24,9 @@ public abstract class HudElement {
     public abstract boolean isVisible();
 
     /**
-     * False when the element's own toggle hides it. HUD editing skips these too, so an
-     * element that is switched off does not sit on the canvas as a ghost. Content-dependent
-     * elements (armor and potions) are enabled by their dropdown selection alone, so they
-     * can be positioned before they have anything to show.
+     * False when the element's own module is off. HUD editing skips these too, so an
+     * element that is switched off does not sit on the canvas as a ghost. The editor can still
+     * pick up a module's element while the module is on, before it has content to show.
      */
     public boolean isEnabled() {
         return true;

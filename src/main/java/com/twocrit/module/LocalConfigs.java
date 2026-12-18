@@ -13,13 +13,14 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * The local config browser.
  *
- * <p>Files dropped into {@code config/twocrit/configs} appear in the Config dropdown; picking
+ * <p>Files dropped into {@code config/lolcheats/configs} appear in the Config dropdown; picking
  * one loads it immediately. The folder is created on first use so the path exists to drop files
  * into, and the list is refreshed once a second instead of on every frame the dropdown is open.
  * Loading is deferred to the next client tick: the click arrives inside the ClickGUI's own
@@ -95,7 +96,7 @@ public class LocalConfigs extends Module {
         if (manager.importText(text, TwoCrit.INSTANCE.moduleManager,
                 TwoCrit.INSTANCE.hudManager)) {
             CommandManager.sendMessage("\u00a7aLoaded config \u00a7f" + name
-                    + "\u00a77 (previous config saved as twocrit.cfg.bak)");
+                    + "\u00a77 (previous config saved as " + ConfigManager.BACKUP_NAME + ")");
         } else {
             CommandManager.sendMessage("\u00a7cCould not apply \u00a7f" + file.getName());
         }
@@ -106,17 +107,29 @@ public class LocalConfigs extends Module {
 
     /** The folder users drop their .cfg files into. */
     public static File configDirectory() {
-        File directory = new File(Minecraft.getMinecraft().mcDataDir, "config/twocrit/configs");
-        File legacy = new File(Minecraft.getMinecraft().mcDataDir, "config/potassium/configs");
-        if (!directory.exists() && legacy.isDirectory()) {
-            directory.mkdirs();
-            File[] files = legacy.listFiles((dir, name) ->
-                    name.toLowerCase().endsWith(".cfg"));
-            if (files != null) {
+        File dataDir = Minecraft.getMinecraft().mcDataDir;
+        File directory = new File(dataDir, "config/lolcheats/configs");
+        if (!directory.exists()) {
+            // Copy the older folders from oldest to newest so a newer file wins a name clash.
+            File[] legacyDirs = {
+                    new File(dataDir, "config/potassium/configs"),
+                    new File(dataDir, "config/twocrit/configs")
+            };
+            boolean found = false;
+            for (File legacy : legacyDirs) {
+                if (!legacy.isDirectory()) continue;
+                if (!found) {
+                    directory.mkdirs();
+                    found = true;
+                }
+                File[] files = legacy.listFiles((dir, name) ->
+                        name.toLowerCase().endsWith(".cfg"));
+                if (files == null) continue;
                 for (File old : files) {
                     if (!old.isFile()) continue;
                     try {
-                        Files.copy(old.toPath(), new File(directory, old.getName()).toPath());
+                        Files.copy(old.toPath(), new File(directory, old.getName()).toPath(),
+                                StandardCopyOption.REPLACE_EXISTING);
                     } catch (IOException ignored) {
                     }
                 }

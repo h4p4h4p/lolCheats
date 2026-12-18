@@ -28,26 +28,35 @@ public class StringWidget extends Widget implements TextInput {
 
     @Override
     public void draw(float mx, float my) {
-        RenderUtil.drawGuiString(NameFormat.setting(setting), x + 6, RenderUtil.guiTextY(y, height), Theme.TEXT_GRAY);
+        boolean imGui = ImGuiTheme.active();
+        RenderUtil.drawGuiString(NameFormat.setting(setting), x + 6, RenderUtil.guiTextY(y, height),
+                imGui ? ImGuiTheme.TEXT : Theme.TEXT_GRAY);
 
         float fieldX = fieldX();
         float fieldY = y + 1;
         float fieldW = fieldW();
         float fieldH = height - 2;
 
-        RenderUtil.drawRoundedRect(fieldX, fieldY, fieldW, fieldH, 2f,
-                capturing ? Theme.ACCENT : Theme.FIELD_BG);
+        if (imGui) {
+            RenderUtil.drawRect(fieldX, fieldY, fieldW, fieldH,
+                    ImGuiTheme.frameBg(contains(mx, my), capturing));
+        } else {
+            RenderUtil.drawRoundedRect(fieldX, fieldY, fieldW, fieldH, 2f,
+                    capturing ? Theme.ACCENT : Theme.FIELD_BG);
+        }
 
         String display = buffer;
         float textX = fieldX + 4;
         float textY = fieldY + fieldH / 2f - RenderUtil.getGuiTextHeight() / 2f;
         // The narrow column can be shorter than the value; clip it to the field instead of
         // letting the text run over the panel edge.
-        RenderUtil.enableScissor(fieldX + 2f, fieldY, fieldW - 4f, fieldH, ClickGUI.pixelsPerUnit());
+        RenderUtil.enableScissor(fieldX + 2f, fieldY, fieldW - 4f, fieldH, GuiMetrics.pixelsPerUnit());
         if (display.isEmpty() && setting.getPlaceholder() != null) {
-            RenderUtil.drawGuiString(setting.getPlaceholder(), textX, textY, Theme.TEXT_FAINT);
+            RenderUtil.drawGuiString(setting.getPlaceholder(), textX, textY,
+                    imGui ? ImGuiTheme.TEXT_DISABLED : Theme.TEXT_FAINT);
         } else {
-            RenderUtil.drawGuiString(display, textX, textY, Theme.TEXT);
+            RenderUtil.drawGuiString(display, textX, textY,
+                    imGui ? ImGuiTheme.TEXT : Theme.TEXT);
         }
 
         if (capturing) {
@@ -59,7 +68,8 @@ public class StringWidget extends Widget implements TextInput {
             if (blinkState) {
                 String beforeCursor = buffer.substring(0, Math.min(cursorPos, buffer.length()));
                 float cursorX = textX + RenderUtil.getGuiTextWidth(beforeCursor);
-                RenderUtil.drawRect(cursorX, textY, 1, RenderUtil.getGuiTextHeight(), Theme.TEXT);
+                RenderUtil.drawRect(cursorX, textY, 1, RenderUtil.getGuiTextHeight(),
+                        imGui ? ImGuiTheme.TEXT : Theme.TEXT);
             }
         }
         RenderUtil.disableScissor();
@@ -76,6 +86,10 @@ public class StringWidget extends Widget implements TextInput {
      * (the panel trims its right edge), which drew the value text over the label.
      */
     private float fieldX() {
+        if (ImGuiTheme.active()) {
+            return x + 6f + RenderUtil.getGuiTextWidth(NameFormat.setting(setting))
+                    + LABEL_GAP + 4f;
+        }
         float labelEnd = x + 6f + RenderUtil.getGuiTextWidth(NameFormat.setting(setting)) + LABEL_GAP;
         float right = x + width - FIELD_RIGHT_PAD;
         return Math.min(Math.max(labelEnd, right - FIELD_MAX_WIDTH), right - FIELD_MIN_WIDTH);

@@ -195,9 +195,9 @@ public class Timer extends Module {
         if (balance > high) balance = (float) high;
     }
 
-    /** KillAura's current target or a recent hit is LB's combat state on 1.8.9. */
+    /** Aura's current target or a recent hit is LB's combat state on 1.8.9. */
     private static boolean inCombat(EntityPlayerSP player) {
-        if (KillAura.hasTarget() || player.hurtTime > 0) return true;
+        if (Aura.hasTarget() || player.hurtTime > 0) return true;
         net.minecraft.entity.EntityLivingBase attacker = player.getLastAttacker();
         return attacker != null && player.ticksExisted - player.getLastAttackerTime() < 200;
     }

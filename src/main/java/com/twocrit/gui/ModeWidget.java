@@ -26,6 +26,10 @@ public class ModeWidget extends Widget implements Popups.Popup {
 
     @Override
     public void draw(float mx, float my) {
+        if (ImGuiTheme.active()) {
+            drawImGui(mx, my);
+            return;
+        }
         boolean hovered = contains(mx, my) || (Popups.isOpen(this) && insideList(mx, my));
         RenderUtil.drawGuiString(NameFormat.setting(setting), x + 6, RenderUtil.guiTextY(y, height), hovered ? Theme.TEXT : Theme.TEXT_GRAY);
 
@@ -48,15 +52,47 @@ public class ModeWidget extends Widget implements Popups.Popup {
         }
     }
 
+    /** ImGui combo: a sharp blue field with a white down arrow, the label on the left. */
+    private void drawImGui(float mx, float my) {
+        boolean open = Popups.isOpen(this);
+        boolean hovered = contains(mx, my) || (open && insideList(mx, my));
+        RenderUtil.drawGuiString(NameFormat.setting(setting), x + 6,
+                RenderUtil.guiTextY(y, height), ImGuiTheme.TEXT);
+
+        float fieldX = imGuiFieldX();
+        float fieldW = imGuiFieldW();
+        RenderUtil.drawRect(fieldX, y + 1f, fieldW, height - 2f,
+                ImGuiTheme.frameBg(hovered, open));
+
+        String value = setting.getDisplayValue();
+        RenderUtil.drawGuiString(value, fieldX + FIELD_PAD, RenderUtil.guiTextY(y, height),
+                setting.isUnset() ? ImGuiTheme.TEXT_DISABLED : ImGuiTheme.TEXT);
+        ImGuiTheme.drawComboArrow(fieldX + fieldW - FIELD_PAD - 7f, y + height / 2f,
+                ImGuiTheme.TEXT);
+    }
+
+    private float imGuiFieldX() {
+        return x + 6f + RenderUtil.getGuiTextWidth(NameFormat.setting(setting)) + 8f;
+    }
+
+    private float imGuiFieldW() {
+        return Math.max(40f, x + width - 6f - imGuiFieldX());
+    }
+
+    private float rowHeight() {
+        return ImGuiTheme.active() ? 18f : ROW;
+    }
+
     private float fieldW() {
         return Math.max(28f, RenderUtil.getGuiTextWidth(setting.getDisplayValue()) + 10 + CARET_W + FIELD_PAD);
     }
 
     private float listX() {
-        return x + width - 6 - listW();
+        return ImGuiTheme.active() ? imGuiFieldX() : x + width - 6 - listW();
     }
 
     private float listW() {
+        if (ImGuiTheme.active()) return imGuiFieldW();
         float widest = RenderUtil.getGuiTextWidth(ModeSetting.UNSET_LABEL);
         for (String option : setting.getOptions()) {
             widest = Math.max(widest, RenderUtil.getGuiTextWidth(option));
@@ -66,7 +102,7 @@ public class ModeWidget extends Widget implements Popups.Popup {
 
     private float listH() {
         // One row per option. The unset row is not offered - picking a mode is the point of the list.
-        return setting.getOptions().length * ROW;
+        return setting.getOptions().length * rowHeight();
     }
 
     private boolean insideList(float mx, float my) {
@@ -89,20 +125,33 @@ public class ModeWidget extends Widget implements Popups.Popup {
         float ly = listY();
         String[] options = setting.getOptions();
 
-        RenderUtil.drawRect(lx - 1, ly - 1, listW() + 2, listH() + 2, Theme.POPUP_BORDER);
-        RenderUtil.drawRect(lx, ly, listW(), listH(), Theme.POPUP_BG);
+        boolean imGui = ImGuiTheme.active();
+        float rowHeight = rowHeight();
+        RenderUtil.drawRect(lx - 1, ly - 1, listW() + 2, listH() + 2,
+                imGui ? ImGuiTheme.BORDER : Theme.POPUP_BORDER);
+        RenderUtil.drawRect(lx, ly, listW(), listH(),
+                imGui ? ImGuiTheme.POPUP_BG : Theme.POPUP_BG);
 
         for (int i = 0; i < options.length; i++) {
-            float rowY = ly + i * ROW;
+            float rowY = ly + i * rowHeight;
             boolean selected = setting.getIndex() == i;
-            boolean hovered = mx >= lx && mx <= lx + listW() && my >= rowY && my <= rowY + ROW;
+            boolean hovered = mx >= lx && mx <= lx + listW()
+                    && my >= rowY && my <= rowY + rowHeight;
             if (hovered) {
-                RenderUtil.drawRect(lx + 1, rowY + 1, listW() - 2, ROW - 2, Theme.HOVER);
+                if (imGui) {
+                    RenderUtil.drawRect(lx, rowY, listW(), rowHeight, ImGuiTheme.HEADER_HOVERED);
+                } else {
+                    RenderUtil.drawRect(lx + 1, rowY + 1, listW() - 2, rowHeight - 2,
+                            Theme.HOVER);
+                }
             }
-            int color = selected ? Theme.ACCENT : (hovered ? Theme.TEXT : Theme.TEXT_GRAY);
-            RenderUtil.drawGuiString(options[i], lx + 5, RenderUtil.guiTextY(rowY, ROW), color);
-            if (selected) {
-                RenderUtil.drawRect(lx + listW() - 4, rowY + ROW / 2f - 1, 2, 2, Theme.ACCENT);
+            int color = imGui ? ImGuiTheme.TEXT
+                    : (selected ? Theme.ACCENT : (hovered ? Theme.TEXT : Theme.TEXT_GRAY));
+            RenderUtil.drawGuiString(options[i], lx + (imGui ? 7 : 5),
+                    RenderUtil.guiTextY(rowY, rowHeight), color);
+            if (selected && !imGui) {
+                RenderUtil.drawRect(lx + listW() - 4, rowY + rowHeight / 2f - 1, 2, 2,
+                        Theme.ACCENT);
             }
         }
     }
@@ -110,13 +159,9 @@ public class ModeWidget extends Widget implements Popups.Popup {
     @Override
     public boolean popupClick(float mx, float my, int button) {
         if (insideList(mx, my)) {
-            int i = (int) ((my - listY()) / ROW);
+            int i = (int) ((my - listY()) / rowHeight());
             if (i >= 0 && i < setting.getOptions().length) {
                 setting.setIndex(i);
-                // A mode can reveal or hide settings (Organic vs Acceleration), so reflow now.
-                if (TwoCrit.INSTANCE != null && TwoCrit.INSTANCE.clickGui != null) {
-                    TwoCrit.INSTANCE.clickGui.invalidateLayout();
-                }
                 TwoCrit.scheduleSave();
             }
             Popups.close();

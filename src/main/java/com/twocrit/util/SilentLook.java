@@ -34,7 +34,7 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
  * two flying packets inside one tick, and Vulcan reads both of them: Timer (D) credits 50 ms
  * per flying packet, so the duplicate banked half a tick every tick, and Flight (A/B) predicts
  * the Y delta from the previous one, so the duplicate's unchanged Y read as a zero delta while
- * airborne. KillAura therefore flagged Timer and Flight without ever moving the player.</p>
+ * airborne. Aura therefore flagged Timer and Flight without ever moving the player.</p>
  *
  * <p>Movement correction lives in the MoveFix module. None leaves the walk on the camera: the
  * aim replaces the player's rotation only after vanilla has computed the walk, for the
@@ -57,8 +57,22 @@ public final class SilentLook {
     private static volatile boolean applied;
     /** True while movement is being computed on the aim instead of the camera. */
     private static volatile boolean strictApplied;
-    /** True when a Silent aim went out last tick; the next walk follows the sent aim. */
+    /** True when an aim went out last tick; the next walk follows the sent aim. */
     private static volatile boolean followSentAim;
+    /** A Strict aim solved after a walk; the next walk uses it and the next packet repeats it. */
+    private static volatile boolean pendingStrict;
+    private static volatile float pendingStrictYaw;
+    private static volatile float pendingStrictPitch;
+    /** A Silent aim solved after a walk; the next walk uses it and the next packet repeats it. */
+    private static volatile boolean pendingSilent;
+    private static volatile float pendingSilentYaw;
+    private static volatile float pendingSilentPitch;
+    /** True when this tick's walk was computed on an aim. The packet repeats that aim. */
+    private static volatile boolean walkOnAim;
+    /** True after this player tick's walk, while a Scaffold-style request can still arrive. */
+    private static volatile boolean walkCompleted;
+    /** The pitch of that aim; the yaw is read from the player before the camera is restored. */
+    private static volatile float walkPitch;
     /** True while the movement window turns the keys onto the camera direction. */
     private static volatile boolean silentWindow;
 
@@ -85,9 +99,8 @@ public final class SilentLook {
     private static volatile boolean lastRotationKnown;
     /**
      * Work that must run after the aim has been put on the player but before the movement
-     * packet is built. A placement is the important user: the server judges C08 against the
-     * position and look it has when the packet arrives, so the click has to leave before the
-     * C03 that moves the player.
+     * packet is built. Nuker is the user: it starts the break before the C03 that moves
+     * the player, so the server sees the click on the block it is still standing beside.
      */
     private static volatile Runnable afterAim;
 
@@ -104,7 +117,8 @@ public final class SilentLook {
      *
      * @param source   the module asking; the arbiter reports it as the tick's owner
      * @param priority how badly that module needs the tick, see the CombatArbiter constants
-     * @return true when this aim is the one the tick's movement packet will carry
+     * @return true when this aim owns the tick's rotation; a Silent aim solved after the walk
+     * is carried by the next movement packet
      */
     public static boolean request(String source, int priority, float yaw, float pitch) {
         return request(source, priority, yaw, pitch, null);
@@ -128,9 +142,25 @@ public final class SilentLook {
         aimPitch = MathHelper.clamp_float(pitch, -90.0F, 90.0F);
         requestedMovement = movementMode;
         requested = true;
-        // Scaffold requests Silent after this tick's walk has been computed. Remember the
-        // aim so the next tick's walk is built on the rotation the server will hold.
-        if (MoveFix.MODE_SILENT.equals(movementMode)) followSentAim = true;
+        // Scaffold solves its aim after this tick's walk has been computed. Remember the aim
+        // so the next tick's walk is built on it and this tick's packet repeats the walk's
+        // aim: the server never gets a rotation the walk did not follow.
+        if (MoveFix.MODE_SILENT.equals(movementMode)) {
+            if (walkCompleted) {
+                pendingSilent = true;
+                pendingSilentYaw = aimYaw;
+                pendingSilentPitch = aimPitch;
+            } else {
+                followSentAim = true;
+            }
+        } else if (MoveFix.MODE_STRICT.equals(movementMode)) {
+            // Brutality solves its aim before the movement, so its packet and its walk agree.
+            // Scaffold solves after the walk, so the aim waits for the next walk: this tick's
+            // packet keeps the rotation the walk it describes was built on.
+            pendingStrict = true;
+            pendingStrictYaw = aimYaw;
+            pendingStrictPitch = aimPitch;
+        }
         return true;
     }
 
@@ -186,10 +216,16 @@ public final class SilentLook {
         sentAimTick = -1;
         afterAim = null;
         silentWindow = false;
+        walkOnAim = false;
         unwrapInput();
         // The player cannot be restored if it was replaced mid-tick, so never stay applied.
         if (applied) restore();
         else if (strictApplied) restoreStrict();
+        if (mc.thePlayer == null || mc.theWorld == null) {
+            pendingStrict = false;
+            pendingSilent = false;
+            walkCompleted = false;
+        }
     }
 
     /**
@@ -216,14 +252,52 @@ public final class SilentLook {
         // last packet carried; Scaffold solves its next aim only after this movement.
         boolean followSent = followSentAim;
         followSentAim = false;
-        if (!requested && !followSent && !MoveFix.isAlwaysActive()) return;
+        boolean strictPending = pendingStrict;
+        pendingStrict = false;
+        boolean silentPending = pendingSilent;
+        pendingSilent = false;
+        // A module that already claimed this tick before the walk owns the rotation; the
+        // pending aim from the last walk waits no longer and must not override it.
+        if (requested) {
+            strictPending = false;
+            silentPending = false;
+        }
+        if (!requested && !followSent && !strictPending && !silentPending
+                && !MoveFix.isAlwaysActive()) return;
 
         EntityPlayerSP player = mc.thePlayer;
         if (player == null || event.player != player || player.movementInput == null) return;
         if (player.isRiding() || mc.currentScreen != null) return;
         if (strictApplied) return;
 
+        if (strictPending) {
+            // The aim solved at the end of the last tick steers this walk, and the packet at
+            // the end of this tick repeats exactly this rotation.
+            saveRotation(player);
+            player.rotationYaw = pendingStrictYaw;
+            strictApplied = true;
+            walkOnAim = true;
+            walkPitch = pendingStrictPitch;
+            return;
+        }
+
+        if (silentPending) {
+            // The Silent aim solved after the last walk steers this walk with the keys turned
+            // back onto the camera, and this tick's packet repeats exactly this aim.
+            saveRotation(player);
+            player.rotationYaw = pendingSilentYaw;
+            strictApplied = true;
+            walkOnAim = true;
+            walkPitch = pendingSilentPitch;
+            silentWindow = true;
+            wrapInput();
+            return;
+        }
+
         if (followSent && !requested) {
+            // A module asked for this aim with the Silent correction in the request itself.
+            // That request is the authority: the shared MoveFix toggle must not turn the
+            // correction off for it, or the walk follows the aim and the keys are wrong.
             if (!RotationManager.hasServerRotation()) return;
             saveRotation(player);
             player.rotationYaw = RotationManager.serverYaw();
@@ -251,6 +325,8 @@ public final class SilentLook {
             silentWindow = true;
             wrapInput();
         }
+        walkOnAim = true;
+        walkPitch = aimPitch;
     }
 
     /** True when this tick's aim is asked to steer the walk, not only the packet. */
@@ -270,13 +346,24 @@ public final class SilentLook {
         return movementStrict() || movementSilent();
     }
 
+    /** Marks the end of the walk before modules solve an aim for the next tick. */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public void onPlayerTickEndMarker(TickEvent.PlayerTickEvent event) {
+        if (event.phase == TickEvent.Phase.END && event.player == mc.thePlayer) {
+            walkCompleted = true;
+        }
+    }
+
     /** Runs after the player's own update and before vanilla builds the movement packet. */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onPlayerTickEnd(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
-        if (!requested || applied) {
-            // A window opened only to follow the last aim has no new packet aim to apply.
-            // Put the camera back before the packet is built.
+        if (applied) {
+            afterAim = null;
+            return;
+        }
+        if (!requested && !walkOnAim) {
+            // No aim this tick: put the camera back before the packet is built.
             if (strictApplied) restoreStrict();
             afterAim = null;
             return;
@@ -292,15 +379,30 @@ public final class SilentLook {
 
         // Movement is done. Take the aim back out of the player so the rest of the tick and
         // the renderer only ever see the camera, then put it back for the packet alone.
+        boolean fromWalk = walkOnAim;
+        float walkYaw = player.rotationYaw;
         if (strictApplied) restoreStrict();
+        if (!fromWalk && movementStrict()) {
+            // A Strict aim solved after this walk cannot be in the packet: the packet carries
+            // the position this walk produced, so a different rotation would describe a turn
+            // the walk never made. It waits for the next walk instead.
+            afterAim = null;
+            return;
+        }
+        if (!fromWalk && pendingSilent) {
+            // The same rule for a Silent aim solved after this walk. It waits for the next
+            // walk; this packet keeps the camera rotation the walk was built on.
+            afterAim = null;
+            return;
+        }
         saveRotation(player);
-        player.rotationYaw = aimYaw;
-        player.rotationPitch = aimPitch;
+        player.rotationYaw = fromWalk ? walkYaw : aimYaw;
+        player.rotationPitch = fromWalk ? walkPitch : aimPitch;
         applied = true;
         // This is the rotation the movement packet is about to be built with.
         sentAimTick = player.ticksExisted;
-        sentAimYaw = aimYaw;
-        sentAimPitch = aimPitch;
+        sentAimYaw = player.rotationYaw;
+        sentAimPitch = player.rotationPitch;
 
         // The aim is exactly what the server will hold once the packet is built. Run any
         // action that has to precede that packet now, while the camera is still the aim.
@@ -340,6 +442,7 @@ public final class SilentLook {
                 lastRotationKnown = true;
             }
         }
+        walkCompleted = false;
     }
 
     private static void saveRotation(EntityPlayerSP player) {
@@ -457,15 +560,14 @@ public final class SilentLook {
 
         @Override
         public void updatePlayerMoveState() {
-            // Scaffold writes jump and sneak on the outer input after this layer is installed.
-            // Keep those overrides; the delegate only supplies the sampled direction keys.
-            boolean jumpOverride = jump;
-            boolean sneakOverride = sneak;
             delegate.updatePlayerMoveState();
             moveStrafe = delegate.moveStrafe;
             moveForward = delegate.moveForward;
-            jump = jumpOverride;
-            sneak = sneakOverride;
+            // Take the fresh key samples. Copying this layer's own flags dated them back to
+            // the last tick, so Scaffold's sneak and MoveFix's sneak speed were a tick late.
+            jump = delegate.jump;
+            sneak = MovementInputStack.isSneakForced()
+                    ? MovementInputStack.forcedSneak() : delegate.sneak;
             if (silentWindow) turnKeysOntoAim();
         }
 

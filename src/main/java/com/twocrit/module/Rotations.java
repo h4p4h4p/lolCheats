@@ -23,7 +23,7 @@ import java.util.Random;
  * the angles for the render pass and put the real ones back afterwards, so the camera, movement
  * and the packets the server receives are untouched.
  *
- * <p>Modules such as Scaffold and KillAura in Silent mode only write their aim into outgoing
+ * <p>Modules such as Scaffold and Aura in Silent mode only write their aim into outgoing
  * movement packets, so the camera stays where the player is looking while the server is told
  * something else. This turns the character's head and body onto the rotation the server was
  * actually given, for the render that follows the tick the packet went out on, and puts the
@@ -93,7 +93,7 @@ public class Rotations extends Module {
     private final Random random = new Random();
 
     public Rotations() {
-        super("Rotations", Category.RENDER);
+        super("Rotations", Category.VISUALS);
         settings.add(modeSetting);
         settings.add(speedSetting);
         settings.add(yawRangeSetting);
@@ -159,6 +159,9 @@ public class Rotations extends Module {
     @SubscribeEvent
     public void onRenderPlayerPre(RenderPlayerEvent.Pre event) {
         if (!isEnabled()) return;
+        // Scaffold writes the same head and body angles for its own aim. Two renderers
+        // restoring each other would leave either one's save on the model.
+        if (Scaffold.isRenderingAim()) return;
         EntityPlayer player = event.entityPlayer;
         if (player != mc.thePlayer) return;
 

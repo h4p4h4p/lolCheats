@@ -2,27 +2,41 @@ package com.twocrit.module;
 
 import com.twocrit.gui.Theme;
 import com.twocrit.settings.ModeSetting;
+import com.twocrit.settings.SelectSetting;
 import com.twocrit.settings.Setting;
 import com.twocrit.settings.SliderSetting;
 import com.twocrit.util.MovementBurst;
+import com.twocrit.util.PacketBus;
 import com.twocrit.util.PacketHoldCoordinator;
 import com.twocrit.util.PacketHoldCoordinator.Direction;
 import com.twocrit.util.RenderUtil;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.network.Packet;
 import net.minecraft.network.play.client.C03PacketPlayer;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.network.play.server.S00PacketKeepAlive;
 import net.minecraft.network.play.server.S08PacketPlayerPosLook;
+import net.minecraft.network.play.server.S12PacketEntityVelocity;
+import net.minecraft.network.play.server.S14PacketEntity;
+import net.minecraft.network.play.server.S18PacketEntityTeleport;
+import net.minecraft.network.play.server.S27PacketExplosion;
 import net.minecraft.util.AxisAlignedBB;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.fml.common.ObfuscationReflectionHelper;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
+import net.minecraftforge.fml.relauncher.ReflectionHelper;
 import org.lwjgl.opengl.GL11;
 
+import java.lang.reflect.Field;
 import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * Holds movement (and optionally server) packets so the server keeps seeing an older position.
@@ -43,8 +57,28 @@ public class Blink extends Module implements PacketHoldCoordinator.Holder {
     public static final String MODE_BOTH = "Both";
     public static final String MODE_PULSE = "Pulse";
 
+    public static final String STOP_KEEP_ALIVES = "KeepAlives";
+    public static final String STOP_VELOCITY = "Velocity";
+    public static final String STOP_ENEMIES = "Enemies";
+    public static final String STOP_TELEPORTS = "Teleports";
+
+    private static final int STOP_FLAG_KEEP_ALIVES = 1;
+    private static final int STOP_FLAG_VELOCITY = 2;
+    private static final int STOP_FLAG_ENEMIES = 4;
+    private static final int STOP_FLAG_TELEPORTS = 8;
+
+    /** The relative-move packet has no getter for its entity id in 1.8.9. */
+    private static final Field S14_ENTITY_ID = resolveS14EntityId();
+
+    /** Snapshot of the dropdown on the client thread, read by the packet thread. */
+    private volatile int stopFlags;
+    private volatile int selfEntityId = -1;
+    private volatile int[] enemyEntityIds = new int[0];
+
     private final ModeSetting modeSetting = new ModeSetting("Mode",
             new String[]{MODE_INBOUND, MODE_OUTBOUND, MODE_BOTH, MODE_PULSE}, ModeSetting.UNSET);
+    private final SelectSetting stopIncomingSetting = new SelectSetting("Stop Incoming Packets",
+            new String[]{STOP_KEEP_ALIVES, STOP_VELOCITY, STOP_ENEMIES, STOP_TELEPORTS});
     private final ModeSetting pulseDirectionSetting = new ModeSetting("Pulse Direction",
             new String[]{MODE_OUTBOUND, MODE_INBOUND, MODE_BOTH}, 2);
     private final SliderSetting pulseDelaySetting = new SliderSetting("Pulse Delay (ms)", "Pulse Delay", 500, 10, 5000, 50);
@@ -69,10 +103,13 @@ public class Blink extends Module implements PacketHoldCoordinator.Holder {
     public Blink() {
         super("Blink", Category.PLAYER);
         settings.add(modeSetting);
+        settings.add(stopIncomingSetting);
         settings.add(pulseDirectionSetting);
         settings.add(pulseDelaySetting);
         PacketHoldCoordinator.register("Blink.outbound", Direction.OUTBOUND, 100, this);
         PacketHoldCoordinator.register("Blink.inbound", Direction.INBOUND, 100, this);
+        PacketBus.subscribe("Blink.stopIncoming", PacketBus.Direction.INBOUND, 120,
+                this::onInboundPacket);
         MinecraftForge.EVENT_BUS.register(this);
     }
 
@@ -81,6 +118,112 @@ public class Blink extends Module implements PacketHoldCoordinator.Holder {
         if (setting == pulseDelaySetting) return pulse();
         if (setting == pulseDirectionSetting) return pulse();
         return super.isSettingVisible(setting);
+    }
+
+    /**
+     * Drops the selected incoming packet types while Blink is on. The packet bus sits before
+     * the hold handler, so a stopped packet never reaches the inbound queue or the game.
+     */
+    private void onInboundPacket(PacketBus.Event event) {
+        if (!isEnabled() || !stopsPacket(event.packet())) return;
+        event.cancel();
+    }
+
+    /**
+     * Copies the dropdown and the other-player ids on the client thread. The packet thread
+     * then reads plain fields instead of the setting set and the world.
+     */
+    private void snapshotStopOptions() {
+        int flags = 0;
+        if (stopIncomingSetting.isSelected(STOP_KEEP_ALIVES)) flags |= STOP_FLAG_KEEP_ALIVES;
+        if (stopIncomingSetting.isSelected(STOP_VELOCITY)) flags |= STOP_FLAG_VELOCITY;
+        if (stopIncomingSetting.isSelected(STOP_ENEMIES)) flags |= STOP_FLAG_ENEMIES;
+        if (stopIncomingSetting.isSelected(STOP_TELEPORTS)) flags |= STOP_FLAG_TELEPORTS;
+        stopFlags = flags;
+
+        EntityPlayerSP player = mc.thePlayer;
+        selfEntityId = player == null ? -1 : player.getEntityId();
+
+        int[] enemies = new int[0];
+        if ((flags & STOP_FLAG_ENEMIES) != 0 && mc.theWorld != null) {
+            List<EntityPlayer> players = mc.theWorld.playerEntities;
+            int[] ids = new int[players.size()];
+            int count = 0;
+            for (int i = 0; i < players.size(); i++) {
+                EntityPlayer other = players.get(i);
+                if (other == null || other == player) continue;
+                ids[count++] = other.getEntityId();
+            }
+            enemies = Arrays.copyOf(ids, count);
+        }
+        enemyEntityIds = enemies;
+    }
+
+    private boolean stopsPacket(Packet packet) {
+        int flags = stopFlags;
+        if ((flags & STOP_FLAG_KEEP_ALIVES) != 0 && packet instanceof S00PacketKeepAlive) {
+            return true;
+        }
+        if ((flags & STOP_FLAG_TELEPORTS) != 0 && packet instanceof S08PacketPlayerPosLook) {
+            return true;
+        }
+        if ((flags & STOP_FLAG_VELOCITY) != 0
+                && (packet instanceof S27PacketExplosion || isOwnKnockback(packet))) {
+            return true;
+        }
+        return (flags & STOP_FLAG_ENEMIES) != 0 && isEnemyPacket(packet);
+    }
+
+    /** Enemies stops the other players' movement: relative moves and teleports. */
+    private boolean isEnemyPacket(Packet packet) {
+        if (packet instanceof S14PacketEntity) {
+            return isOtherPlayer(s14EntityId((S14PacketEntity) packet));
+        }
+        if (packet instanceof S18PacketEntityTeleport) {
+            return isOtherPlayer(((S18PacketEntityTeleport) packet).getEntityId());
+        }
+        return false;
+    }
+
+    private boolean isOtherPlayer(int entityId) {
+        if (entityId < 0) return false;
+        int[] ids = enemyEntityIds;
+        for (int id : ids) {
+            if (id == entityId) return true;
+        }
+        return false;
+    }
+
+    private static int s14EntityId(S14PacketEntity packet) {
+        if (S14_ENTITY_ID == null) return -1;
+        try {
+            Object value = S14_ENTITY_ID.get(packet);
+            return value instanceof Integer ? (Integer) value : -1;
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    private static Field resolveS14EntityId() {
+        try {
+            String[] remapped = ObfuscationReflectionHelper.remapFieldNames(
+                    S14PacketEntity.class.getName(), "entityId", "field_149074_a");
+            return ReflectionHelper.findField(S14PacketEntity.class, remapped);
+        } catch (Throwable ignored) {
+        }
+        try {
+            // "a" is the obfuscated name used by a release jar.
+            return ReflectionHelper.findField(S14PacketEntity.class, "entityId",
+                    "field_149074_a", "a");
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** Only the player's own knockback counts as Velocity; other entities keep theirs. */
+    private boolean isOwnKnockback(Packet packet) {
+        if (!(packet instanceof S12PacketEntityVelocity)) return false;
+        return ((S12PacketEntityVelocity) packet).getEntityID() == selfEntityId;
     }
 
     private void setServerPosition(double x, double y, double z) {
@@ -107,6 +250,9 @@ public class Blink extends Module implements PacketHoldCoordinator.Holder {
         if (!isEnabled()) return false;
 
         if (direction == Direction.INBOUND) {
+            // The bus listener runs first today. This check keeps the drop correct even if the
+            // order changes, so a stopped packet can never be queued and released later.
+            if (stopsPacket(packet)) return true;
             // Inbound mode freezes the whole server stream, not just movement.
             synchronized (queueLock) {
                 if (holdStartedAt == 0L) holdStartedAt = System.currentTimeMillis();
@@ -202,6 +348,7 @@ public class Blink extends Module implements PacketHoldCoordinator.Holder {
     public void onTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.START) return;
         if (!isEnabled()) return;
+        snapshotStopOptions();
 
         if (mc.thePlayer != null && (mc.theWorld != lastWorld || !serverPosSet)) {
             lastWorld = mc.theWorld;
@@ -319,6 +466,7 @@ public class Blink extends Module implements PacketHoldCoordinator.Holder {
 
     @Override
     public void onEnable() {
+        snapshotStopOptions();
         lastWorld = mc.theWorld;
         serverPosSet = false;
         if (mc.thePlayer != null) {

@@ -72,7 +72,7 @@ public final class PacketHoldCoordinator {
         }
     }
 
-    private static final String HANDLER_NAME = "twocrit_hold";
+    private static final String HANDLER_NAME = "lolcheats_hold";
     private static final Minecraft mc = Minecraft.getMinecraft();
 
     private static final List<Registration> REGISTRATIONS = new CopyOnWriteArrayList<>();

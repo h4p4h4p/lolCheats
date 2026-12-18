@@ -61,7 +61,7 @@ public class LossGhost extends Module {
     private World lastWorld;
 
     public LossGhost() {
-        super("LossGhost", Category.RENDER);
+        super("LossGhost", Category.VISUALS);
         settings.add(ghostColorSetting);
         settings.add(ghostTimeSetting);
         settings.add(onHitSetting);
@@ -106,7 +106,7 @@ public class LossGhost extends Module {
 
     /**
      * On Hit's trigger. Forge fires this from {@code PlayerControllerMP.attackEntity} after the
-     * C02 is queued, on the client thread, for manual clicks and KillAura's attacks alike.
+     * C02 is queued, on the client thread, for manual clicks and Aura's attacks alike.
      */
     @SubscribeEvent
     public void onAttack(AttackEntityEvent event) {

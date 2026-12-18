@@ -20,7 +20,7 @@ public class SettingsDropdown extends Widget {
     private static final float CARET_W = 4f;
     private static final float CARET_H = 3f;
 
-    /** Open groups survive the widget rebuild that a search or a mode change triggers. */
+    /** Open groups survive the widget rebuild that a mode change triggers. */
     private static final Set<String> EXPANDED = new HashSet<>();
 
     private final String key;
@@ -29,7 +29,6 @@ public class SettingsDropdown extends Widget {
     private final List<Widget> children = new ArrayList<>();
 
     private boolean expanded;
-    private boolean forcedExpanded;
 
     public SettingsDropdown(String moduleName, String title, List<Setting> settings) {
         this.key = moduleName + "\u0000" + title;
@@ -42,13 +41,8 @@ public class SettingsDropdown extends Widget {
         }
     }
 
-    /** Filtered search results stay open, without overwriting the group's own state. */
-    public void setForcedExpanded(boolean forcedExpanded) {
-        this.forcedExpanded = forcedExpanded;
-    }
-
     private boolean isExpanded() {
-        return expanded || forcedExpanded;
+        return expanded;
     }
 
     @Override
@@ -99,11 +93,9 @@ public class SettingsDropdown extends Widget {
 
         if (my <= y + ROW) {
             if (button != 0) return false;
-            if (!forcedExpanded) {
-                expanded = !expanded;
-                if (expanded) EXPANDED.add(key);
-                else EXPANDED.remove(key);
-            }
+            expanded = !expanded;
+            if (expanded) EXPANDED.add(key);
+            else EXPANDED.remove(key);
             return true;
         }
 

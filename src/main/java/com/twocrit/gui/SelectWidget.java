@@ -11,7 +11,12 @@ import com.twocrit.util.RenderUtil;
  */
 public class SelectWidget extends Widget implements Popups.Popup {
 
-    private static final float ROW = 13f;
+    private static final float ROW = 16f;
+    private static final float ROW_BOX_INSET = 5f;
+    private static final float ROW_TEXT_GAP = 5f;
+    private static final float ROW_TEXT_RIGHT_PAD = 6f;
+    private static final float ROW_TEXT_OFFSET =
+            ROW_BOX_INSET + CHECK_BOX_SIZE + ROW_TEXT_GAP;
     private static final float CARET_W = 4f;
     private static final float CARET_H = 3f;
     private static final float FIELD_PAD = 4f;
@@ -27,6 +32,10 @@ public class SelectWidget extends Widget implements Popups.Popup {
 
     @Override
     public void draw(float mx, float my) {
+        if (ImGuiTheme.active()) {
+            drawImGui(mx, my);
+            return;
+        }
         boolean hovered = contains(mx, my) || (Popups.isOpen(this) && insideList(mx, my));
         RenderUtil.drawGuiString(NameFormat.setting(setting), x + 6, RenderUtil.guiTextY(y, height), hovered ? Theme.TEXT : Theme.TEXT_GRAY);
 
@@ -50,6 +59,37 @@ public class SelectWidget extends Widget implements Popups.Popup {
         }
     }
 
+    /** ImGui multi-select combo: the selection text in a sharp frame, the label on the left. */
+    private void drawImGui(float mx, float my) {
+        boolean open = Popups.isOpen(this);
+        boolean hovered = contains(mx, my) || (open && insideList(mx, my));
+        RenderUtil.drawGuiString(NameFormat.setting(setting), x + 6,
+                RenderUtil.guiTextY(y, height), ImGuiTheme.TEXT);
+
+        float fieldX = imGuiFieldX();
+        float fieldW = imGuiFieldW();
+        RenderUtil.drawRect(fieldX, y + 1f, fieldW, height - 2f,
+                ImGuiTheme.frameBg(hovered, open));
+
+        String value = trimToWidth(setting.getDisplayValue(), fieldW - 8f - 10f);
+        RenderUtil.drawGuiString(value, fieldX + FIELD_PAD, RenderUtil.guiTextY(y, height),
+                setting.getSelectedCount() == 0 ? ImGuiTheme.TEXT_DISABLED : ImGuiTheme.TEXT);
+        ImGuiTheme.drawComboArrow(fieldX + fieldW - FIELD_PAD - 7f, y + height / 2f,
+                ImGuiTheme.TEXT);
+    }
+
+    private float imGuiFieldX() {
+        return x + 6f + RenderUtil.getGuiTextWidth(NameFormat.setting(setting)) + 8f;
+    }
+
+    private float imGuiFieldW() {
+        return Math.max(40f, x + width - 6f - imGuiFieldX());
+    }
+
+    private float rowHeight() {
+        return ImGuiTheme.active() ? 18f : ROW;
+    }
+
     private float fieldW() {
         return Math.max(38f, RenderUtil.getGuiTextWidth(setting.getDisplayValue())
                 + 10 + CARET_W + FIELD_PAD);
@@ -64,19 +104,21 @@ public class SelectWidget extends Widget implements Popups.Popup {
     }
 
     private float listW() {
+        if (ImGuiTheme.active()) return Math.max(imGuiFieldW(), 80f);
         float widest = 0;
         for (String option : setting.getOptions()) {
             widest = Math.max(widest, RenderUtil.getGuiTextWidth(option));
         }
-        return Math.min(230f, Math.max(fieldW(), widest + 20));
+        return Math.min(230f, Math.max(fieldW(), widest + ROW_TEXT_OFFSET
+                + ROW_TEXT_RIGHT_PAD));
     }
 
     private float listH() {
-        return visibleRows() * ROW;
+        return visibleRows() * rowHeight();
     }
 
     private float listX() {
-        return x + width - 6 - listW();
+        return ImGuiTheme.active() ? imGuiFieldX() : x + width - 6 - listW();
     }
 
     /** Opens upward when the list would run off the bottom of the screen. */
@@ -110,39 +152,61 @@ public class SelectWidget extends Widget implements Popups.Popup {
         float lh = listH();
         String[] options = setting.getOptions();
 
-        RenderUtil.drawRect(lx - 1, ly - 1, lw + 2, lh + 2, Theme.POPUP_BORDER);
-        RenderUtil.drawRect(lx, ly, lw, lh, Theme.POPUP_BG);
+        boolean imGui = ImGuiTheme.active();
+        float rowHeight = rowHeight();
+        RenderUtil.drawRect(lx - 1, ly - 1, lw + 2, lh + 2,
+                imGui ? ImGuiTheme.BORDER : Theme.POPUP_BORDER);
+        RenderUtil.drawRect(lx, ly, lw, lh,
+                imGui ? ImGuiTheme.POPUP_BG : Theme.POPUP_BG);
 
         int rows = visibleRows();
         for (int row = 0; row < rows; row++) {
             int index = firstVisible + row;
             if (index >= options.length) break;
 
-            float rowY = ly + row * ROW;
+            float rowY = ly + row * rowHeight;
             boolean selected = setting.isSelected(options[index]);
-            boolean hovered = mx >= lx && mx <= lx + lw && my >= rowY && my <= rowY + ROW;
+            boolean hovered = mx >= lx && mx <= lx + lw
+                    && my >= rowY && my <= rowY + rowHeight;
             if (hovered) {
-                RenderUtil.drawRect(lx + 1, rowY + 1, lw - 2, ROW - 2, Theme.HOVER);
+                if (imGui) {
+                    RenderUtil.drawRect(lx, rowY, lw, rowHeight, ImGuiTheme.HEADER_HOVERED);
+                } else {
+                    RenderUtil.drawRect(lx + 1, rowY + 1, lw - 2, rowHeight - 2, Theme.HOVER);
+                }
             }
 
-            float boxX = lx + 5;
-            RenderUtil.drawRect(boxX, rowY + 3, 7, 7, selected ? Theme.ACCENT : Theme.TOGGLE_OFF);
-            if (selected) RenderUtil.drawRect(boxX + 2, rowY + 5, 3, 3, Theme.KNOB);
+            if (imGui) {
+                float box = ImGuiTheme.CHECK_SIZE;
+                ImGuiTheme.drawCheckBox(lx + 5f, rowY + (rowHeight - box) / 2f, box,
+                        selected, hovered, false);
+                RenderUtil.drawGuiString(trimToWidth(options[index], lw - 30f), lx + 27f,
+                        RenderUtil.guiTextY(rowY, rowHeight), ImGuiTheme.TEXT);
+            } else {
+                float boxX = lx + ROW_BOX_INSET;
+                float boxY = rowY + (rowHeight - CHECK_BOX_SIZE) / 2f;
+                drawClickGuiCheckBox(boxX, boxY, selected);
 
-            int color = selected ? Theme.ACCENT : (hovered ? Theme.TEXT : Theme.TEXT_GRAY);
-            RenderUtil.drawGuiString(trimToWidth(options[index], lw - 22), lx + 15, RenderUtil.guiTextY(rowY, ROW), color);
+                int color = selected ? Theme.ACCENT
+                        : (hovered ? Theme.TEXT : Theme.TEXT_GRAY);
+                RenderUtil.drawGuiString(
+                        trimToWidth(options[index], lw - ROW_TEXT_OFFSET - ROW_TEXT_RIGHT_PAD),
+                        lx + ROW_TEXT_OFFSET,
+                        RenderUtil.guiTextY(rowY, rowHeight), color);
+            }
         }
 
         if (options.length > rows) {
             float trackX = lx + lw - 4;
             float trackY = ly + 2;
             float trackH = lh - 4;
-            RenderUtil.drawRect(trackX, trackY, 2, trackH, Theme.SCROLL_TRACK);
+            RenderUtil.drawRect(trackX, trackY, imGui ? 3 : 2, trackH,
+                    imGui ? ImGuiTheme.SCROLLBAR_BG : Theme.SCROLL_TRACK);
             float thumbH = Math.max(10f, trackH * rows / options.length);
             float maxScroll = maxFirstVisible();
             float t = maxScroll == 0 ? 0f : firstVisible / maxScroll;
-            RenderUtil.drawRect(trackX, trackY + t * (trackH - thumbH), 2, thumbH,
-                    Theme.accentScrollStrong());
+            RenderUtil.drawRect(trackX, trackY + t * (trackH - thumbH), imGui ? 3 : 2,
+                    thumbH, imGui ? ImGuiTheme.SCROLLBAR_GRAB : Theme.accentScrollStrong());
         }
     }
 
@@ -166,15 +230,10 @@ public class SelectWidget extends Widget implements Popups.Popup {
             float lw = listW();
             // Leave the scrollbar strip alone; scrolling is done with the mouse wheel.
             if (mx < lx + lw - 5) {
-                int row = (int) ((my - listY()) / ROW);
+                int row = (int) ((my - listY()) / rowHeight());
                 int index = firstVisible + row;
                 if (row >= 0 && row < visibleRows() && index < setting.getOptions().length) {
                     setting.toggle(setting.getOptions()[index]);
-                    // A selection can reveal or hide other settings (ESP's Show ESP).
-                    if (setting.isLayoutAffecting() && TwoCrit.INSTANCE != null
-                            && TwoCrit.INSTANCE.clickGui != null) {
-                        TwoCrit.INSTANCE.clickGui.invalidateLayout();
-                    }
                     TwoCrit.scheduleSave();
                 }
             }

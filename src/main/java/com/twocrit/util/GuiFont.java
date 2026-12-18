@@ -4,7 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 
 /**
- * Text for the HUD and the ClickGUI. Uses the bundled Inter Medium face and falls back to
+ * Text for the HUD and the ClickGUI. Uses the bundled Chakra Petch face and falls back to
  * Minecraft's font if the resource cannot be loaded. The helpers hide whether a batched pass
  * is active, so callers do not need to manage texture state per string.
  */
@@ -47,15 +47,15 @@ public final class GuiFont {
                              boolean shadow, float sizeFactor) {
         if (text == null || text.isEmpty()) return;
 
-        if (InterFont.isReady()) {
+        if (ClientFont.isReady()) {
             // Outside a batch every string hands the renderer back exactly what it found.
             RenderUtil.GlState state = batchDepth > 0 ? null : RenderUtil.saveGlState();
             if (shadow) {
                 int shadowColor = (color & 0xFF000000)
                         | ((color & 0x00FCFCFC) >>> 2);
-                InterFont.draw(text, x + 1.0f, y + 1.0f, shadowColor, bold, sizeFactor);
+                ClientFont.draw(text, x + 1.0f, y + 1.0f, shadowColor, bold, sizeFactor);
             }
-            InterFont.draw(text, x, y, color, bold, sizeFactor);
+            ClientFont.draw(text, x, y, color, bold, sizeFactor);
             if (state != null) RenderUtil.restoreGlState(state);
             return;
         }
@@ -82,8 +82,8 @@ public final class GuiFont {
 
     public static float width(String text, boolean bold, float sizeFactor) {
         if (text == null || text.isEmpty()) return 0f;
-        if (InterFont.isReady()) {
-            float width = InterFont.width(text, sizeFactor);
+        if (ClientFont.isReady()) {
+            float width = ClientFont.width(text, sizeFactor);
             return bold ? width + 1f : width;
         }
         Minecraft mc = Minecraft.getMinecraft();
@@ -97,7 +97,7 @@ public final class GuiFont {
     }
 
     public static float height(float sizeFactor) {
-        if (InterFont.isReady()) return InterFont.height(sizeFactor);
+        if (ClientFont.isReady()) return ClientFont.height(sizeFactor);
         Minecraft mc = Minecraft.getMinecraft();
         if (mc == null || mc.fontRendererObj == null) return 9f * sizeFactor;
         return mc.fontRendererObj.FONT_HEIGHT * sizeFactor;

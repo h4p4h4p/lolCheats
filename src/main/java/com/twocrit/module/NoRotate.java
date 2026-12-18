@@ -13,7 +13,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
- * LiquidBounce's NoRotateSet, ported to TwoCrit as NoRotate.
+ * LiquidBounce's NoRotateSet, ported to lolCheats as NoRotate.
  *
  * <p>The bus sees {@code S08PacketPlayerPosLook} before {@code NetHandlerPlayClient} does and
  * replaces it with a packet whose yaw and pitch are the player's own rotation and which carries

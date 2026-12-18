@@ -10,10 +10,11 @@ import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.WorldRenderer;
 import net.minecraft.client.renderer.texture.TextureUtil;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.client.shader.Framebuffer;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.MathHelper;
 import net.minecraft.world.World;
-import net.minecraftforge.client.event.RenderGameOverlayEvent;
+import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import org.lwjgl.BufferUtils;
@@ -28,14 +29,17 @@ import java.nio.IntBuffer;
 /**
  * Frame-accumulation motion blur, ported from Brutality's Motion Blur.
  *
- * <p>After the world is drawn and before the HUD, the last frame is blended back over the
- * current one. The combined frame is then copied into a texture for the next frame, so a moving
- * camera or entity leaves a trail. The blend factor falls with the time between frames, so the
- * trail fades at the same speed at any frame rate.</p>
+ * <p>The trail is blended into the world framebuffer at {@link RenderWorldLastEvent}, while
+ * the world is still the only thing in that buffer. The combined world is copied into a
+ * texture for the next frame, so a moving camera or entity leaves a trail. The blend factor
+ * falls with the time between frames, so the trail fades at the same speed at any frame rate.</p>
+ *
+ * <p>The hand is drawn after the trail, and the HUD and every screen are drawn after the world
+ * framebuffer is composited to the screen. None of them are in the copied frame or under the
+ * trail, so the effect only changes the world.</p>
  *
  * <p>The blend is skipped after a world, camera entity or third-person change, after a jump of
- * more than eight blocks, and on the first frame. The HUD is drawn after the hook, so it stays
- * sharp.</p>
+ * more than eight blocks, and on the first frame.</p>
  */
 public class MotionBlur extends Module {
 
@@ -67,16 +71,14 @@ public class MotionBlur extends Module {
     private float lastPitch;
 
     public MotionBlur() {
-        super("MotionBlur", Category.RENDER);
+        super("MotionBlur", Category.VISUALS);
         settings.add(strengthSetting);
         settings.add(onlyWhileMovingSetting);
         MinecraftForge.EVENT_BUS.register(this);
     }
 
     @SubscribeEvent
-    public void onOverlayPre(RenderGameOverlayEvent.Pre event) {
-        if (event.type != RenderGameOverlayEvent.ElementType.ALL) return;
-
+    public void onRenderWorldLast(RenderWorldLastEvent event) {
         if (!isEnabled()) {
             invalidate();
             return;
@@ -124,7 +126,8 @@ public class MotionBlur extends Module {
             return;
         }
 
-        blendFrame(mc.displayWidth, mc.displayHeight,
+        Framebuffer framebuffer = mc.getFramebuffer();
+        blendFrame(framebuffer.framebufferWidth, framebuffer.framebufferHeight,
                 strengthSetting.getValue() / 100.0D, System.nanoTime(), reset);
     }
 
@@ -199,8 +202,8 @@ public class MotionBlur extends Module {
 
     /** Draws the stored frame over the current one at the given alpha. */
     private void drawTrail(float alpha, int width, int height) {
-        // The overlay event runs before the HUD installs its projection, so the quad gets its
-        // own pass over the whole framebuffer. The caller restores the matrices and viewport.
+        // The world framebuffer is bound here, so the quad gets its own pass over the whole
+        // world image. The caller restores the matrices and viewport before the hand draws.
         GlStateManager.viewport(0, 0, width, height);
         GlStateManager.matrixMode(GL11.GL_PROJECTION);
         GlStateManager.loadIdentity();

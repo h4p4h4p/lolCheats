@@ -11,13 +11,13 @@ import java.util.List;
  * The Friends category: a pinned add field and the current friend list, with a remove
  * button on every row. It is a Panel rather than a module so the category stays useful
  * with every module off; {@link Friends} remains the single source of truth, so changes
- * here are seen immediately by KillAura, AimAssist and the rest.
+ * here are seen immediately by Aura, AimAssist and the rest.
  */
 public class FriendsPanel extends Panel {
 
     private static final float PAD = 4f;
-    private static final float FIELD_HEIGHT = 14f;
-    private static final float ROW_HEIGHT = 14f;
+    private static final float FIELD_HEIGHT = 16f;
+    private static final float ROW_HEIGHT = 16f;
     private static final float ADD_WIDTH = 16f;
     private static final float SCROLLBAR_WIDTH = 3f;
 
@@ -30,14 +30,8 @@ public class FriendsPanel extends Panel {
     private boolean draggingScrollbar;
     private float scrollGrab;
 
-    public FriendsPanel(Category category, ClickGUI gui) {
-        super(category, gui);
-    }
-
-    /** The friend list has its own empty hint, so the module hint must not cover it. */
-    @Override
-    public boolean showsEmptyState() {
-        return false;
+    public FriendsPanel(Category category, MenuHost host) {
+        super(category, host);
     }
 
     private float listContentHeight() {
@@ -50,7 +44,7 @@ public class FriendsPanel extends Panel {
     }
 
     private float bodyViewHeight() {
-        return Math.min(contentHeight(), Math.max(0f, getGui().getMaxPanelHeight()));
+        return Math.min(contentHeight(), Math.max(0f, getHost().getMaxPanelHeight()));
     }
 
     @Override
@@ -110,7 +104,7 @@ public class FriendsPanel extends Panel {
         float listHeight = listViewHeight();
         if (listHeight <= 0f) return;
         RenderUtil.enableScissor(getX(), top, width, listHeight,
-                ClickGUI.pixelsPerUnit());
+                GuiMetrics.pixelsPerUnit());
         try {
             drawFriendRows(mx, my, top, listHeight);
         } finally {
@@ -135,7 +129,7 @@ public class FriendsPanel extends Panel {
         int color = addBuffer.isEmpty() ? Theme.TEXT_FAINT : Theme.TEXT;
         float textX = x + 4f;
         float textY = RenderUtil.guiTextY(y, h);
-        RenderUtil.enableScissor(x + 2f, y, w - 4f, h, ClickGUI.pixelsPerUnit());
+        RenderUtil.enableScissor(x + 2f, y, w - 4f, h, GuiMetrics.pixelsPerUnit());
         try {
             RenderUtil.drawGuiString(text, textX, textY, color);
             if (addCapturing && (System.currentTimeMillis() / 450L) % 2L == 0L) {
@@ -283,7 +277,7 @@ public class FriendsPanel extends Panel {
                 - RenderUtil.getGuiTextWidth("x");
         if (mx >= removeX - 4f && mx <= removeX + 10f
                 && my >= rowY && my <= rowY + ROW_HEIGHT) {
-            if (Friends.remove(names.get(index))) getGui().invalidateLayout();
+            Friends.remove(names.get(index));
             return true;
         }
         return false;
@@ -296,9 +290,7 @@ public class FriendsPanel extends Panel {
 
     private void submitAdd(boolean keepFocus) {
         String name = addBuffer.trim();
-        if (Friends.isValidName(name) && Friends.add(name)) {
-            getGui().invalidateLayout();
-        }
+        if (Friends.isValidName(name)) Friends.add(name);
         addBuffer = "";
         addCursor = 0;
         if (!keepFocus) addCapturing = false;

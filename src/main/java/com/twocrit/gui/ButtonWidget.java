@@ -16,6 +16,16 @@ public class ButtonWidget extends Widget {
 
     @Override
     public void draw(float mx, float my) {
+        if (ImGuiTheme.active()) {
+            boolean imHovered = contains(mx, my);
+            RenderUtil.drawRect(x + 6f, y + 1f, Math.max(4f, width - 12f), height - 2f,
+                    imHovered ? ImGuiTheme.BUTTON_HOVERED : ImGuiTheme.BUTTON);
+            String imLabel = NameFormat.setting(setting);
+            RenderUtil.drawGuiString(imLabel,
+                    x + (width - RenderUtil.getGuiTextWidth(imLabel)) / 2f,
+                    RenderUtil.guiTextY(y, height), ImGuiTheme.TEXT);
+            return;
+        }
         boolean hovered = contains(mx, my);
         float boxHeight = height - 3f;
         RenderUtil.drawRoundedRect(x + 6, y + 1, Math.max(4f, width - 12), boxHeight, 2.5f,

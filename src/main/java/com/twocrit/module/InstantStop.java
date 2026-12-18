@@ -18,7 +18,7 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
  * wrapper asks for one tick of movement in the opposite direction. The next tick sees the
  * keys already at zero, so the correction never repeats.</p>
  *
- * <p>It runs above Scaffold's sneak speed but below Velocity's Ground input, so the
+ * <p>It runs above Scaffold's sneak speed but below AntiKnockback's Ground input, so the
  * correction is part of the final walk input. It is skipped on the ground when configured,
  * skipped while flying, and skipped while riding.</p>
  */

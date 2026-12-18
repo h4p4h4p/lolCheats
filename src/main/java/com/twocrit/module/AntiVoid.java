@@ -33,11 +33,16 @@ import java.util.Deque;
  * <p>Blink holds outgoing movement while there is no landing inside the configured distance.
  * The server keeps its last position at the edge, so cancelling the held movement and restoring
  * the last ground position puts the client back where the server still believes it is.</p>
+ *
+ * <p>TPBack holds nothing. When a void fall passes the configured distance, it moves the client
+ * straight back to the last position where the player was standing on ground. The return goes
+ * to the server as one-block steps, because a single move of more than ten blocks is rejected.</p>
  */
 public class AntiVoid extends Module implements PacketHoldCoordinator.Holder {
 
     public static final String MODE_FLAG = "Flag";
     public static final String MODE_BLINK = "Blink";
+    public static final String MODE_TPBACK = "TPBack";
 
     // Vanilla rejects a movement whose squared distance exceeds 100, then sends a setback.
     private static final double FLAG_DISTANCE = 101.0D;
@@ -53,7 +58,7 @@ public class AntiVoid extends Module implements PacketHoldCoordinator.Holder {
     private static final int VOID_SCAN_FAR = 60;
 
     private final ModeSetting modeSetting = new ModeSetting("Mode",
-            new String[]{MODE_FLAG, MODE_BLINK}, 0);
+            new String[]{MODE_FLAG, MODE_BLINK, MODE_TPBACK}, 0);
     private final SliderSetting maxFallDistanceSetting = new SliderSetting("Max Fall Distance",
             3.0D, 1.0D, 30.0D, 0.5D);
 
@@ -96,12 +101,14 @@ public class AntiVoid extends Module implements PacketHoldCoordinator.Holder {
 
     @Override
     public boolean holds(Direction direction) {
-        return direction == Direction.OUTBOUND && isEnabled() && blinkActive;
+        return direction == Direction.OUTBOUND && isEnabled()
+                && MODE_BLINK.equals(mode()) && blinkActive;
     }
 
     @Override
     public boolean hold(Direction direction, Packet packet) {
-        if (direction != Direction.OUTBOUND || !isEnabled() || !blinkActive) return false;
+        if (direction != Direction.OUTBOUND || !isEnabled()
+                || !MODE_BLINK.equals(mode()) || !blinkActive) return false;
         if (!(packet instanceof C03PacketPlayer)) return false;
         synchronized (queueLock) {
             queuedMovement.add(packet);
@@ -191,9 +198,18 @@ public class AntiVoid extends Module implements PacketHoldCoordinator.Holder {
 
         if (MODE_BLINK.equals(activeMode)) {
             tickBlink(player);
+        } else if (MODE_TPBACK.equals(activeMode)) {
+            tickTPBack(player);
         } else {
             tickFlag(player);
         }
+    }
+
+    private void tickTPBack(EntityPlayerSP player) {
+        if (!safeSet) return;
+        if (FallDistanceTracker.getDistance() < maxFallDistanceSetting.getValue()) return;
+        if (!isFallingIntoVoid(player)) return;
+        teleportBack(player);
     }
 
     private void tickFlag(EntityPlayerSP player) {
@@ -288,17 +304,17 @@ public class AntiVoid extends Module implements PacketHoldCoordinator.Holder {
 
         if (dx * dx + dy * dy + dz * dz <= POSITION_EPSILON_SQ) return;
 
-        player.setPositionAndUpdate(safeX, safeY, safeZ);
-        player.motionX = 0.0D;
-        player.motionY = 0.0D;
-        player.motionZ = 0.0D;
-        player.fallDistance = 0.0F;
-        FallDistanceTracker.reset();
+        teleportToSafe(player);
         blinkCooldownTicks = BLINK_HOLD_TICKS;
+    }
 
-        // The held packets never reached the server, so this is the first movement it sees after
-        // the blink. Sending it immediately avoids waiting a tick at the old position, and the
-        // burst keeps Blink/FakeLag from catching the rescue packet on its way out.
+    /**
+     * Moves the player back to the last position where they stood on ground and clears the
+     * fall. The position goes out at once in a burst so Blink/FakeLag cannot catch it, and so
+     * the server does not wait a tick at the old position. In Blink this is the first movement
+     * the server sees after the held packets are dropped.
+     */
+    private void teleportToSafe(EntityPlayerSP player) {
         if (mc.getNetHandler() != null) {
             MovementBurst.begin();
             try {
@@ -308,6 +324,51 @@ public class AntiVoid extends Module implements PacketHoldCoordinator.Holder {
                 MovementBurst.end();
             }
         }
+        applySafePosition(player);
+    }
+
+    /**
+     * TPBack rescue. Movement another module is holding is released first, so the server reaches
+     * the position the player fell from before the return arrives; a stale held position let out
+     * later would drag the player back into the void. The return is a ladder of one-block steps,
+     * because vanilla rejects a single move of more than ten blocks.
+     */
+    private void teleportBack(EntityPlayerSP player) {
+        PacketHoldCoordinator.flushAll();
+
+        if (mc.getNetHandler() != null) {
+            double fromX = player.posX;
+            double fromY = player.posY;
+            double fromZ = player.posZ;
+            double dx = safeX - fromX;
+            double dy = safeY - fromY;
+            double dz = safeZ - fromZ;
+            double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            int steps = Math.max(1, (int) Math.ceil(distance));
+
+            MovementBurst.begin();
+            try {
+                for (int i = 1; i <= steps; i++) {
+                    double t = (double) i / (double) steps;
+                    boolean last = i == steps;
+                    mc.getNetHandler().addToSendQueue(
+                            new C03PacketPlayer.C04PacketPlayerPosition(
+                                    fromX + dx * t, fromY + dy * t, fromZ + dz * t, last));
+                }
+            } finally {
+                MovementBurst.end();
+            }
+        }
+        applySafePosition(player);
+    }
+
+    private void applySafePosition(EntityPlayerSP player) {
+        player.setPositionAndUpdate(safeX, safeY, safeZ);
+        player.motionX = 0.0D;
+        player.motionY = 0.0D;
+        player.motionZ = 0.0D;
+        player.fallDistance = 0.0F;
+        FallDistanceTracker.reset();
     }
 
     /**

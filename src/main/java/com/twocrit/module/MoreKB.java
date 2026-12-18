@@ -3,6 +3,7 @@ package com.twocrit.module;
 import com.twocrit.settings.ModeSetting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
+import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.network.play.client.C0BPacketEntityAction;
@@ -12,6 +13,7 @@ import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
+import org.lwjgl.input.Keyboard;
 
 /**
  * Rearms the sprint bonus so repeated hits keep dealing sprint knockback.
@@ -22,6 +24,8 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
  * sends a real STOP/START pair; Packet sends that pair itself without changing the client
  * sprint state. DoublePacket sends that pair twice, so the server's sprint flag is re-armed
  * even if the first pair is consumed while the hit that triggered it is still processing.
+ * WTap is the hand reset: the forward and sprint keys are held off for one walk and then
+ * given back, so vanilla sends the stop and the start the way a real W-tap does.
  *
  * Forge fires AttackEntityEvent after PlayerControllerMP has queued the C02 attack, so
  * packets sent from onAttack are ordered after the hit that triggered them.
@@ -32,6 +36,7 @@ public class MoreKB extends Module {
     public static final String MODE_LEGIT_FAST = "Legit Fast";
     public static final String MODE_PACKET = "Packet";
     public static final String MODE_DOUBLE_PACKET = "Double Packet";
+    public static final String MODE_WTAP = "WTap";
 
     /** Ticks the client stays out of sprint for the normal, W-tap-like reset. */
     private static final int LEGIT_OFF_TICKS = 3;
@@ -43,7 +48,7 @@ public class MoreKB extends Module {
     private static final float SPRINT_FORWARD_THRESHOLD = 0.8F;
 
     private final ModeSetting modeSetting = new ModeSetting("Mode",
-            new String[]{MODE_LEGIT, MODE_LEGIT_FAST, MODE_PACKET, MODE_DOUBLE_PACKET}, 0);
+            new String[]{MODE_LEGIT, MODE_LEGIT_FAST, MODE_PACKET, MODE_DOUBLE_PACKET, MODE_WTAP}, 0);
 
     private static MoreKB instance;
 
@@ -52,6 +57,10 @@ public class MoreKB extends Module {
     private EntityPlayerSP trackedPlayer;
     private int offTicks;
     private boolean restartPending;
+    /** A W-tap is waiting for the next walk, or is holding this walk's keys down. */
+    private boolean wtapPending;
+    private boolean wtapReleased;
+    private boolean wtapKeysHeld;
 
     public MoreKB() {
         super("MoreKB", Category.COMBAT);
@@ -85,6 +94,15 @@ public class MoreKB extends Module {
 
         trackedPlayer = player;
 
+        if (MODE_WTAP.equals(mode())) {
+            // Moon's and Brutality's WTap let go of the forward key after a landed hit. The
+            // next walk carries no forward input, which stops the sprint for the server.
+            offTicks = 0;
+            restartPending = false;
+            wtapPending = player.onGround;
+            return;
+        }
+
         if (isPacketMode()) {
             sendSprintReset(player, MODE_DOUBLE_PACKET.equals(mode()) ? DOUBLE_PACKET_REPEATS : 1);
             clearReset();
@@ -97,8 +115,37 @@ public class MoreKB extends Module {
     }
 
     /**
-     * Runs above Sprint and publishes {@link #isSprintResetActive()} while a reset is in
-     * progress, so the reset's STOP is not answered by a Sprint START in the same tick.
+     * Holds the W-tap keys off for the walk that follows the hit. The keys are given back at
+     * the end of that tick, so only one walk loses its forward input.
+     */
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    public void onPlayerTickStart(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.START) return;
+        EntityPlayerSP player = mc.thePlayer;
+        if (player == null || event.player != player) return;
+
+        // The release covers one walk only; the next one may sprint again.
+        if (wtapReleased) wtapReleased = false;
+
+        // A screen or another mode must not leave a tap waiting to fire later.
+        if (!isEnabled() || !MODE_WTAP.equals(mode()) || mc.currentScreen != null) {
+            wtapPending = false;
+            restoreWtapKeys();
+            return;
+        }
+        if (!wtapPending) return;
+
+        wtapPending = false;
+        wtapReleased = true;
+        wtapKeysHeld = true;
+        KeyBinding.setKeyBindState(mc.gameSettings.keyBindForward.getKeyCode(), false);
+        KeyBinding.setKeyBindState(mc.gameSettings.keyBindSprint.getKeyCode(), false);
+        player.setSprinting(false);
+    }
+
+    /**
+     * Runs above AutoSprint and publishes {@link #isSprintResetActive()} while a reset is in
+     * progress, so the reset's STOP is not answered by an AutoSprint START in the same tick.
      */
     @SubscribeEvent(priority = EventPriority.HIGH)
     public void onPlayerTick(TickEvent.PlayerTickEvent event) {
@@ -111,6 +158,9 @@ public class MoreKB extends Module {
             trackedPlayer = player;
             clearReset();
         }
+
+        // The walk is done; give the keys back so the player keeps walking forward.
+        if (wtapKeysHeld) restoreWtapKeys();
 
         if (!isEnabled()) return;
 
@@ -141,13 +191,14 @@ public class MoreKB extends Module {
     }
 
     /**
-     * True while a Legit reset deliberately keeps sprint off. Sprint checks this so it
+     * True while a Legit reset deliberately keeps sprint off. AutoSprint checks this so it
      * cannot send START in the same tick the reset sent STOP.
      */
     public static boolean isSprintResetActive() {
         MoreKB module = instance;
         return module != null && module.isEnabled()
-                && (module.offTicks > 0 || module.restartPending);
+                && (module.offTicks > 0 || module.restartPending
+                || module.wtapPending || module.wtapReleased || module.wtapKeysHeld);
     }
 
     /** Packet modes leave the client sprint state alone and tell the server to drop and
@@ -177,9 +228,27 @@ public class MoreKB extends Module {
         return player.getFoodStats().getFoodLevel() > 6 || player.capabilities.allowFlying;
     }
 
+    private void restoreWtapKeys() {
+        if (!wtapKeysHeld) return;
+        wtapKeysHeld = false;
+        if (mc.gameSettings == null) return;
+        // Give each key back to the physical keyboard state, so a held W keeps walking.
+        KeyBinding.setKeyBindState(mc.gameSettings.keyBindForward.getKeyCode(),
+                keyDown(mc.gameSettings.keyBindForward.getKeyCode()));
+        KeyBinding.setKeyBindState(mc.gameSettings.keyBindSprint.getKeyCode(),
+                keyDown(mc.gameSettings.keyBindSprint.getKeyCode()));
+    }
+
+    private static boolean keyDown(int key) {
+        return key > 0 && Keyboard.isCreated() && Keyboard.isKeyDown(key);
+    }
+
     private void clearReset() {
         offTicks = 0;
         restartPending = false;
+        wtapPending = false;
+        wtapReleased = false;
+        restoreWtapKeys();
     }
 
     @Override

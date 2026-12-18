@@ -21,7 +21,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Rise's Anti Fire Ball, adapted to TwoCrit.
+ * Rise's Anti Fire Ball, adapted to lolCheats.
  *
  * <p>Rise scans the loaded entities for fireballs within six blocks, aims its rotation manager
  * at the nearest one, and attacks a fireball inside three blocks once. The attack is what

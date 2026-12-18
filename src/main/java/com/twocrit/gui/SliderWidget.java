@@ -31,6 +31,10 @@ public class SliderWidget extends Widget implements TextInput {
 
     @Override
     public void draw(float mx, float my) {
+        if (ImGuiTheme.active()) {
+            drawImGui(mx, my);
+            return;
+        }
         if (dragging) {
             if (!Mouse.isButtonDown(0)) {
                 dragging = false;
@@ -63,6 +67,49 @@ public class SliderWidget extends Widget implements TextInput {
         if (capturing && (System.currentTimeMillis() / 450L) % 2 == 0) {
             RenderUtil.drawRect(valueX + RenderUtil.getGuiTextWidth(value) + 1, RenderUtil.guiTextY(y, height), 1, RenderUtil.getGuiTextHeight(), MARKER);
         }
+    }
+
+    /** ImGui's SliderFloat: a sharp blue frame, a filled left part and a grab at the value. */
+    private void drawImGui(float mx, float my) {
+        if (dragging) {
+            if (!Mouse.isButtonDown(0)) {
+                dragging = false;
+                TwoCrit.scheduleSave();
+            } else {
+                update(mx);
+            }
+        }
+
+        boolean hovered = contains(mx, my);
+        computeImGuiTrack();
+        String value = display();
+
+        RenderUtil.drawGuiString(NameFormat.setting(setting), x + 6,
+                RenderUtil.guiTextY(y, height), ImGuiTheme.TEXT);
+
+        RenderUtil.drawRect(trackX, y + 1f, trackW, height - 2f,
+                ImGuiTheme.frameBg(hovered, dragging));
+        float fill = trackW * valueFraction(setting.getValue(), setting.getMin(),
+                setting.getMax());
+        float grabWidth = 6f;
+        float grab = Math.max(trackX + 1f, Math.min(trackX + fill - grabWidth / 2f,
+                trackX + trackW - grabWidth - 1f));
+        RenderUtil.drawRect(grab, y + 1f, grabWidth, height - 2f,
+                dragging ? ImGuiTheme.SLIDER_GRAB_ACTIVE : ImGuiTheme.SLIDER_GRAB);
+
+        float valueWidth = RenderUtil.getGuiTextWidth(value);
+        float valueX = trackX + (trackW - valueWidth) / 2f;
+        RenderUtil.drawGuiString(value, valueX, RenderUtil.guiTextY(y, height),
+                ImGuiTheme.TEXT);
+        if (capturing && (System.currentTimeMillis() / 450L) % 2 == 0) {
+            RenderUtil.drawRect(valueX + valueWidth + 1f, RenderUtil.guiTextY(y, height),
+                    1f, RenderUtil.getGuiTextHeight(), ImGuiTheme.TEXT);
+        }
+    }
+
+    private void computeImGuiTrack() {
+        trackX = x + 6f + RenderUtil.getGuiTextWidth(NameFormat.setting(setting)) + 8f;
+        trackW = Math.max(24f, x + width - 6f - trackX);
     }
 
     private String display() {
@@ -117,6 +164,27 @@ public class SliderWidget extends Widget implements TextInput {
 
     @Override
     public boolean onClick(float mx, float my, int button) {
+        if (ImGuiTheme.active()) {
+            computeImGuiTrack();
+            boolean inside = mx >= trackX && mx <= trackX + trackW
+                    && my >= y && my <= y + height;
+            if (!inside) return false;
+            String value = display();
+            float valueWidth = RenderUtil.getGuiTextWidth(value);
+            float valueX = trackX + (trackW - valueWidth) / 2f;
+            boolean onValue = mx >= valueX - 2f && mx <= valueX + valueWidth + 2f;
+            if (button == 1 || (button == 0 && onValue)) {
+                capturing = true;
+                dragging = false;
+                buffer.setLength(0);
+                return true;
+            }
+            if (button != 0) return false;
+            if (capturing) return true;
+            dragging = true;
+            update(mx);
+            return true;
+        }
         if (button != 0) return false;
         if (hitsTextField(mx, my)) {
             capturing = true;
@@ -146,6 +214,11 @@ public class SliderWidget extends Widget implements TextInput {
 
     @Override
     public boolean hitsTextField(float mx, float my) {
+        if (ImGuiTheme.active()) {
+            computeImGuiTrack();
+            return mx >= trackX && mx <= trackX + trackW
+                    && my >= y && my <= y + height;
+        }
         String shown = formatValue();
         float vw = RenderUtil.getGuiTextWidth(shown);
         float vx = x + width - 6 - vw;

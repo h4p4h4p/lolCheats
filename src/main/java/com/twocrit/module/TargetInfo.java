@@ -48,7 +48,7 @@ public class TargetInfo extends Module {
     private long healthStart;
 
     public TargetInfo() {
-        super("TargetInfo", Category.RENDER);
+        super("TargetInfo", Category.VISUALS);
         settings.add(modeSetting);
         settings.add(statusSetting);
         settings.add(traditionalHealthSetting);
@@ -64,7 +64,7 @@ public class TargetInfo extends Module {
             return;
         }
 
-        KillAura aura = KillAura.instance();
+        Aura aura = Aura.instance();
         EntityLivingBase current = aura != null && aura.isEnabled() ? aura.getTarget() : null;
         long now = System.currentTimeMillis();
         if (current != null && current.isEntityAlive()) {
@@ -187,12 +187,21 @@ public class TargetInfo extends Module {
         return win(target) ? "W" : "L";
     }
 
+    /**
+     * The letter compares what each side can still take, not raw health. Armor keeps a share
+     * of every hit, so a player with the same health is not the same opponent without it.
+     * 1.8.9 keeps 4% of a hit per armor point, up to 80%, the same estimate Aura uses.
+     */
     private boolean win(EntityLivingBase target) {
         if (mc.thePlayer == null) return false;
-        float targetFraction = rawHealth(target);
-        float playerFraction = mc.thePlayer.getMaxHealth() <= 0.0F ? 0.0F
-                : mc.thePlayer.getHealth() / mc.thePlayer.getMaxHealth();
-        return targetFraction <= playerFraction;
+        return effectiveHealth(target) <= effectiveHealth(mc.thePlayer);
+    }
+
+    /** Health as if the worn armor had already absorbed its share: health divided by the kept damage. */
+    private float effectiveHealth(EntityLivingBase entity) {
+        float health = Math.max(0.0F, entity.getHealth());
+        float keep = (25.0F - Math.min(20, Math.max(0, entity.getTotalArmorValue()))) / 25.0F;
+        return health / keep;
     }
 
     private float rawHealth(EntityLivingBase target) {

@@ -27,7 +27,7 @@ public final class ClickArbiter {
     public static final int PRIORITY_BUILDER = 0;
     public static final int PRIORITY_FAST_PLACE = 1;
     public static final int PRIORITY_RIGHT_CLICKER = 2;
-    /** Item use that is not a click emitter, such as LeftClicker's block hit. */
+    /** Item use that is not a click emitter, such as AutoClicker's block hit. */
     public static final int PRIORITY_ITEM_USE = 3;
 
     private static int tick = -1;

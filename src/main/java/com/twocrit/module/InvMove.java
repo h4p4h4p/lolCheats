@@ -1,6 +1,6 @@
 package com.twocrit.module;
 
-import com.twocrit.gui.ClickGUI;
+import com.twocrit.TwoCrit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiChat;
 import net.minecraft.client.settings.KeyBinding;
@@ -15,7 +15,7 @@ import org.lwjgl.input.Keyboard;
  * <p>Vanilla only refreshes the key bindings while no screen is up, so opening an inventory
  * freezes the body. This re-sets the six movement bindings from the keyboard every tick while a
  * screen is showing. Screens that read the keyboard as text are left alone: chat and the
- * ClickGUI's search box would otherwise walk the player with every typed letter.</p>
+ * client menus would otherwise walk the player with every typed letter.</p>
  */
 public class InvMove extends Module {
 
@@ -44,7 +44,7 @@ public class InvMove extends Module {
         if (mc.currentScreen == null) return false;
         // Typing belongs to the screen; a key that moves the body must not also write text.
         return !(mc.currentScreen instanceof GuiChat)
-                && !(mc.currentScreen instanceof ClickGUI);
+                && !TwoCrit.isClickGuiScreen(mc.currentScreen);
     }
 
     private static void press(KeyBinding binding) {

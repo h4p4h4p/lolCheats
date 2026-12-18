@@ -68,7 +68,7 @@ public interface RotationModel {
     }
 
     /**
-     * The linear mode with a separate limit per axis, which is what TwoCrit's bridge used
+     * The linear mode with a separate limit per axis, which is what lolCheats' bridge used
      * before the OpenAdjust port: the horizontal and vertical speeds are the axis limits, drawn
      * from their ranges every tick.
      */

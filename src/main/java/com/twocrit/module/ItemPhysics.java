@@ -40,7 +40,7 @@ public class ItemPhysics extends Module {
     private Render<EntityItem> previousRenderer;
 
     public ItemPhysics() {
-        super("ItemPhysics", Category.RENDER);
+        super("ItemPhysics", Category.VISUALS);
         settings.add(rotationSpeedSetting);
     }
 

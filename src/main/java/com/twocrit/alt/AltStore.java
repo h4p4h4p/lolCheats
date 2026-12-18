@@ -30,12 +30,20 @@ public final class AltStore {
     }
 
     private static File file() {
+        return new File(Minecraft.getMinecraft().mcDataDir, "config/lolcheats-alts.json");
+    }
+
+    private static File legacyFile() {
         return new File(Minecraft.getMinecraft().mcDataDir, "config/twocrit-alts.json");
     }
 
     public static void load() {
         ACCOUNTS.clear();
         File file = file();
+        if (!file.exists()) {
+            File legacy = legacyFile();
+            if (legacy.exists()) file = legacy;
+        }
         if (!file.exists()) return;
         try {
             String text = new String(Files.readAllBytes(file.toPath()), UTF8);

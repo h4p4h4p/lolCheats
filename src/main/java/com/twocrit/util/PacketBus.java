@@ -65,6 +65,11 @@ public final class PacketBus {
         public void cancel() {
             cancelled = true;
         }
+
+        /** True once a listener has consumed this packet. */
+        public boolean isCancelled() {
+            return cancelled;
+        }
     }
 
     /** Called on the channel's event loop; never touch client state from directly. */
@@ -72,7 +77,7 @@ public final class PacketBus {
         void onPacket(Event event);
     }
 
-    private static final String HANDLER_NAME = "twocrit_packetbus";
+    private static final String HANDLER_NAME = "lolcheats_packetbus";
     private static final Minecraft mc = Minecraft.getMinecraft();
     /** Copied on write: the client thread subscribes while the event loop reads. */
     private static final List<Subscription> SUBSCRIPTIONS = new CopyOnWriteArrayList<>();

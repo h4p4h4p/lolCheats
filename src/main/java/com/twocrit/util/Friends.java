@@ -31,10 +31,14 @@ public final class Friends {
     }
 
     private static File file() {
-        return new File(Minecraft.getMinecraft().mcDataDir, "config/twocrit-friends.txt");
+        return new File(Minecraft.getMinecraft().mcDataDir, "config/lolcheats-friends.txt");
     }
 
     private static File legacyFile() {
+        return new File(Minecraft.getMinecraft().mcDataDir, "config/twocrit-friends.txt");
+    }
+
+    private static File olderLegacyFile() {
         return new File(Minecraft.getMinecraft().mcDataDir, "config/potassium-friends.txt");
     }
 
@@ -43,6 +47,7 @@ public final class Friends {
         File file = file();
         if (!file.exists()) {
             File legacy = legacyFile();
+            if (!legacy.exists()) legacy = olderLegacyFile();
             if (legacy.exists()) file = legacy;
         }
         if (!file.exists()) return;

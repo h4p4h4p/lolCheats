@@ -28,6 +28,8 @@ public final class MovementInputStack {
 
     /** Silent key rotation, closest to vanilla so later scaling still applies to it. */
     public static final int PRIORITY_MOVEMENT_FIX = 100;
+    /** TargetStrafe's circling input, outside the silent key fix so it can aim the walk. */
+    public static final int PRIORITY_TARGET_STRAFE = 120;
     /** NoSlowdown's item-use pre-scale, above the rotation. */
     public static final int PRIORITY_NO_SLOW = 200;
     /** Speed's NCP mode, which owns the motion and zeroes vanilla's input for the tick. */
@@ -36,10 +38,20 @@ public final class MovementInputStack {
     public static final int PRIORITY_LONG_JUMP = 240;
     /** Flight's Rewound fly, which suppresses sneak input for its whole run. */
     public static final int PRIORITY_FLIGHT = 245;
+    /** SafeWalk's edge check, closest to vanilla so every later layer still sees it. */
+    public static final int PRIORITY_SAFE_WALK = 30;
+    /** Parkour's edge jump, outside SafeWalk so it sees the stopped walk. */
+    public static final int PRIORITY_PARKOUR = 40;
+    /** HeadHitter's forced jump under a ceiling, outside Parkour. */
+    public static final int PRIORITY_HEAD_HITTER = 45;
+    /** Scaffold's jump, sneak and edge-safe layer, before the rotation and speed layers. */
+    public static final int PRIORITY_SCAFFOLD = 50;
     /** Scaffold's sneak speed, outermost: the final walk speed is the configured one. */
     public static final int PRIORITY_SNEAK_SPEED = 300;
-    /** InstantStop's release inversion, outside Scaffold's speed but inside Velocity's Ground. */
+    /** InstantStop's release inversion, outside Scaffold's speed but inside AntiKnockback's Ground. */
     public static final int PRIORITY_INSTANT_STOP = 340;
+    /** LagRange's short backward step during its catch-up tick, below Freecam. */
+    public static final int PRIORITY_LAGRANGE = 360;
     /** Freecam's frozen input, above everything: no key may reach the body while it flies. */
     public static final int PRIORITY_FREECAM = 400;
 
@@ -69,6 +81,9 @@ public final class MovementInputStack {
     private static EntityPlayerSP basePlayer;
     /** The chain currently installed, used to recognise a layer left over from a skipped tick. */
     private static MovementInput installedChain;
+    /** Explicit sneak override for this tick, used by NoFall and Flight. */
+    private static boolean sneakForced;
+    private static boolean sneakForcedValue;
     private static boolean initialized;
 
     private MovementInputStack() {
@@ -84,9 +99,25 @@ public final class MovementInputStack {
     private static final class TickHandler {
         @SubscribeEvent(priority = EventPriority.HIGHEST)
         public void onClientTick(TickEvent.ClientTickEvent event) {
-            if (event.phase != TickEvent.Phase.START || layers.isEmpty()) return;
+            if (event.phase != TickEvent.Phase.START) return;
+            sneakForced = false;
+            if (layers.isEmpty()) return;
             clear();
         }
+    }
+
+    /** Forces the sneak flag for the next input sample this tick. */
+    public static void forceSneak(boolean value) {
+        sneakForced = true;
+        sneakForcedValue = value;
+    }
+
+    public static boolean isSneakForced() {
+        return sneakForced;
+    }
+
+    public static boolean forcedSneak() {
+        return sneakForcedValue;
     }
 
     public static void install(String source, int priority, Wrapper wrapper) {

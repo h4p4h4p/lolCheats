@@ -3,8 +3,8 @@ package com.twocrit.gui;
 import com.twocrit.module.Category;
 
 /**
- * One entry in the menu's sidebar. A category panel lists modules; the Targets section lists
- * shared settings. Both fill the same content area, so the window only needs this contract.
+ * One plate in the column menu. A category panel lists modules; the Targets plate lists
+ * shared settings. Both fill a column body, so the column only needs this contract.
  */
 interface GuiSection {
 
@@ -26,6 +26,4 @@ interface GuiSection {
     void scrollBy(float amount);
 
     void stopScrollbarDrag();
-
-    boolean showsEmptyState();
 }

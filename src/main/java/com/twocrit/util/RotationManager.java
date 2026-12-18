@@ -10,7 +10,7 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
 /**
  * The rotation the server holds, and the one place a silent aim is prepared from it.
  *
- * <p>KillAura and Scaffold each recorded the rotation the last movement packet carried, each
+ * <p>Aura and Scaffold each recorded the rotation the last movement packet carried, each
  * snapped its own aim onto the mouse grid, and each handed the result to SilentLook. The two
  * records were built differently (one read the player at tick end, the other read the aim
  * SilentLook had just sent) and could disagree by a tick, which is enough for a placement to

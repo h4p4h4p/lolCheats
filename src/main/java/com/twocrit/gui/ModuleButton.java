@@ -20,9 +20,6 @@ public class ModuleButton {
     private final List<Setting> builtSettings = new ArrayList<>();
     private BindWidget bindWidget;
     private boolean expanded;
-    private boolean builtWhileFiltering;
-    /** Short accent flash after search navigation lands on this row. */
-    private long highlightUntil;
 
     private float x;
     private float y;
@@ -53,21 +50,14 @@ public class ModuleButton {
     }
 
     private void refreshWidgets() {
-        SearchField search = panel.getGui().getSearchField();
-        // A module-name match shows the whole module, not just the settings whose own
-        // names happen to contain the query.
-        boolean wholeModule = search.matchesModule(module);
         List<Setting> visible = new ArrayList<>();
         for (Setting setting : module.getSettings()) {
-            if (!module.isSettingVisible(setting)) continue;
-            if (!wholeModule && !matchesSearch(setting, search)) continue;
-            visible.add(setting);
+            if (module.isSettingVisible(setting)) visible.add(setting);
         }
         // A module with no settings still needs its bind row, so an empty widget list
         // cannot be treated as already built while the bind widget is still missing.
         boolean needsBind = module.canBind() && bindWidget == null;
-        boolean same = !needsBind && builtSettings.size() == visible.size()
-                && builtWhileFiltering == search.isFiltering();
+        boolean same = !needsBind && builtSettings.size() == visible.size();
         if (same) {
             for (int i = 0; i < visible.size(); i++) {
                 if (builtSettings.get(i) != visible.get(i)) {
@@ -80,7 +70,6 @@ public class ModuleButton {
 
         widgets.clear();
         builtSettings.clear();
-        builtWhileFiltering = search.isFiltering();
         for (int i = 0; i < visible.size(); i++) {
             Setting setting = visible.get(i);
             String group = setting.getGroup();
@@ -90,10 +79,8 @@ public class ModuleButton {
             }
             int end = i + 1;
             while (end < visible.size() && group.equals(visible.get(end).getGroup())) end++;
-            SettingsDropdown dropdown = new SettingsDropdown(
-                    module.getName(), group, visible.subList(i, end));
-            dropdown.setForcedExpanded(search.isFiltering());
-            widgets.add(dropdown);
+            widgets.add(new SettingsDropdown(
+                    module.getName(), group, visible.subList(i, end)));
             i = end - 1;
         }
         builtSettings.addAll(visible);
@@ -108,40 +95,21 @@ public class ModuleButton {
         if (widget != null) widgets.add(widget);
     }
 
-    private boolean matchesSearch(Setting setting, SearchField search) {
-        if (search == null || !search.isFiltering()) return true;
-        if (search.matches(setting.getName()) || search.matches(NameFormat.setting(setting))) return true;
-        String group = setting.getGroup();
-        return group != null && search.matches(group);
-    }
-
     public boolean isExpanded() {
         return expanded;
     }
 
     public void setExpanded(boolean expanded) {
         if (this.expanded == expanded) return;
-        if (expanded) panel.getGui().collapseExpandedModules(this);
+        if (expanded) panel.getHost().collapseExpandedModules(this);
         this.expanded = expanded;
         if (expanded) refreshWidgets();
-        panel.getGui().invalidateLayout();
     }
 
-    /** Flashes the row so Enter/Tab navigation visibly lands somewhere. */
-    public void highlight() {
-        highlightUntil = System.currentTimeMillis() + 900L;
-    }
-
-    /** Rebuilds the filtered widget list now; used before the panel measures its width. */
-    public void refresh() {
-        refreshWidgets();
-    }
-
-    /** Middle-click and the small star both flip the favourite; returned to the panel list. */
+    /** Middle-click and the small star both flip the favourite. */
     private void toggleFavorite() {
         module.setFavorite(!module.isFavorite());
         TwoCrit.scheduleSave();
-        panel.getGui().invalidateLayout();
     }
 
     private boolean overFavoriteStar(float mx) {
@@ -152,18 +120,6 @@ public class ModuleButton {
         return mx >= starX - 3 && mx <= starX + starWidth + 3;
     }
 
-    /** Hidden while the filter excludes this module, either by name or by its settings. */
-    public boolean matchesFilter(SearchField search) {
-        if (search == null) return true;
-        if (search.isFavoritesOnly() && !module.isFavorite()) return false;
-        if (!search.isFiltering()) return true;
-        if (search.matchesModule(module)) return true;
-        for (Setting setting : module.getSettings()) {
-            if (module.isSettingVisible(setting) && matchesSearch(setting, search)) return true;
-        }
-        return false;
-    }
-
     public BindWidget getBindWidget() {
         return bindWidget;
     }
@@ -172,13 +128,9 @@ public class ModuleButton {
         return widgets;
     }
 
-    public Module getModule() {
-        return module;
-    }
-
     public void draw(float mx, float my) {
-        // Collapsed rows draw no widgets, so rebuilding their filtered list every frame was
-        // pure overhead; only an expanded row can show or measure them.
+        // Collapsed rows draw no widgets, so rebuilding their list every frame was pure
+        // overhead; only an expanded row can show or measure them.
         if (expanded) refreshWidgets();
         float rowHeight = ROW_HEIGHT;
         boolean hovered = mx >= x && mx <= x + width && my >= y && my <= y + rowHeight;
@@ -191,10 +143,6 @@ public class ModuleButton {
         }
         if (hovered) {
             RenderUtil.drawRect(x, y, full, rowHeight, Theme.MODULE_HOVER);
-        }
-        if (System.currentTimeMillis() < highlightUntil) {
-            RenderUtil.drawRect(x, y, full, 1, 0xFFFFFFFF);
-            RenderUtil.drawRect(x, y + rowHeight - 1, full, 1, 0xFFFFFFFF);
         }
 
         int textColor = module.isEnabled() ? Theme.TEXT : Theme.TEXT_GRAY;

@@ -18,6 +18,8 @@ public abstract class Widget {
     /** Bar height and handle width of every horizontal slider bar. */
     protected static final float BAR_HEIGHT = 7f;
     protected static final float HANDLE_WIDTH = 3f;
+    /** Side of the ClickGUI checkmark box, shared by boolean settings and multi-select rows. */
+    protected static final float CHECK_BOX_SIZE = 12f;
 
     protected float x;
     protected float y;
@@ -105,6 +107,27 @@ public abstract class Widget {
         }
         if (lowHandle) drawHandle(start, barY, trackX, trackEnd, false);
         drawHandle(end, barY, trackX, trackEnd, true);
+    }
+
+    /** A ClickGUI checkbox: a dark or accent-tinted box, with an accent check when on. */
+    protected static void drawClickGuiCheckBox(float x, float y, boolean checked) {
+        RenderUtil.drawRect(x, y, CHECK_BOX_SIZE, CHECK_BOX_SIZE,
+                checked ? Theme.accentField() : Theme.TOGGLE_OFF);
+        if (checked) drawCheckmark(x, y, CHECK_BOX_SIZE, Theme.ACCENT);
+    }
+
+    /** A two-stroke pixel checkmark inside a square box of the given size. */
+    protected static void drawCheckmark(float x, float y, float size, int color) {
+        float unit = size / 15f;
+        // Short leg down to the corner, long leg back up.
+        for (int i = 0; i < 4; i++) {
+            RenderUtil.drawRect(x + (3 + i) * unit, y + (8 + i) * unit,
+                    2f * unit, 2f * unit, color);
+        }
+        for (int i = 0; i < 7; i++) {
+            RenderUtil.drawRect(x + (6 + i) * unit, y + (11 - i) * unit,
+                    2f * unit, 2f * unit, color);
+        }
     }
 
     /** A handle covers the filled end it moves, clamped so it never spills off the track. */

@@ -21,7 +21,7 @@ import java.util.List;
  *
  * <p>An offline account is a name and the same offline id a server gives it. A Microsoft
  * account signs in with the device-code flow: the menu shows a page and a short code, and the
- * login finishes in the background. The list is saved to {@code config/twocrit-alts.json}.</p>
+ * login finishes in the background. The list is saved to {@code config/lolcheats-alts.json}.</p>
  */
 public class AltManagerScreen extends GuiScreen {
 
@@ -93,11 +93,11 @@ public class AltManagerScreen extends GuiScreen {
     }
 
     private float messageY() {
-        return panelY() + panelHeight() - 100f;
+        return panelY() + panelHeight() - 104f;
     }
 
     private float codeY() {
-        return messageY() + 11f;
+        return messageY() + lineHeight();
     }
 
     private float fieldY() {
@@ -330,7 +330,7 @@ public class AltManagerScreen extends GuiScreen {
         }
 
         if (msaCode != null && in(mouseX, mouseY, panelX() + 10f, codeY(),
-                panelWidth() - 20f, 11f)) {
+                panelWidth() - 20f, lineHeight())) {
             setClipboardString(msaCode);
             setMessage("Code copied.", Theme.TEXT_GRAY);
             return;

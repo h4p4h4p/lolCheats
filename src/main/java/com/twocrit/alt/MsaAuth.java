@@ -127,7 +127,7 @@ public final class MsaAuth {
                     fail(task, listener, "Microsoft login failed. Try again.");
                 }
             }
-        }, "TwoCrit MSA login");
+        }, "lolCheats MSA login");
         thread.setDaemon(true);
         thread.start();
     }

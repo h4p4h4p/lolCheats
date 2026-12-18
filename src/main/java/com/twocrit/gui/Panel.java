@@ -6,13 +6,10 @@ import com.twocrit.util.RenderUtil;
 import org.lwjgl.input.Mouse;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
- * The module list for one category. It no longer owns a header, fold control or free position:
- * the window names the category in its sidebar, so the panel is just the scrollable rows that
- * fill the content area it is given.
+ * The module list for one category: the scrollable rows a column fills under its plate header.
  */
 public class Panel implements GuiSection {
 
@@ -20,15 +17,8 @@ public class Panel implements GuiSection {
     private static final float SCROLLBAR_W = 3f;
 
     private final Category category;
-    private final ClickGUI gui;
+    private final MenuHost host;
     private final List<ModuleButton> buttons = new ArrayList<>();
-
-    /**
-     * Rows that pass the current filter. The visible set only changes when the search version
-     * moves, so the per-frame walks became one build per keystroke.
-     */
-    private List<ModuleButton> cachedVisible;
-    private long cachedLayoutVersion = -1L;
 
     private float x;
     private float y;
@@ -37,11 +27,11 @@ public class Panel implements GuiSection {
     private float scrollGrab;
     private float forcedWidth = -1f;
 
-    public Panel(Category category, ClickGUI gui) {
+    public Panel(Category category, MenuHost host) {
         this.category = category;
-        this.gui = gui;
+        this.host = host;
         List<Module> modules = new ArrayList<>(
-                gui.getClient().moduleManager.getModulesInCategory(category));
+                host.getClient().moduleManager.getModulesInCategory(category));
         // Alphabetical, case-insensitive: registration order left the lists jumbled.
         modules.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         for (Module module : modules) {
@@ -72,23 +62,6 @@ public class Panel implements GuiSection {
         return y;
     }
 
-    private List<ModuleButton> visibleButtons() {
-        long version = gui.layoutVersion();
-        if (cachedVisible != null && cachedLayoutVersion == version) return cachedVisible;
-
-        List<ModuleButton> out = new ArrayList<>();
-        for (ModuleButton button : buttons) {
-            if (button.matchesFilter(gui.getSearchField())) out.add(button);
-        }
-        cachedVisible = Collections.unmodifiableList(out);
-        cachedLayoutVersion = version;
-        return cachedVisible;
-    }
-
-    public List<ModuleButton> getVisibleButtons() {
-        return visibleButtons();
-    }
-
     /** Folds every module row except one, used when another module's settings open. */
     public void collapseExpandedExcept(ModuleButton keep) {
         for (ModuleButton button : buttons) {
@@ -96,24 +69,14 @@ public class Panel implements GuiSection {
         }
     }
 
-    public int getVisibleCount() {
-        return visibleButtons().size();
-    }
-
-    /** True when the window should draw its hint instead of the panel. Friends overrides it. */
-    @Override
-    public boolean showsEmptyState() {
-        return getVisibleCount() == 0;
-    }
-
     private float contentHeight() {
         float h = 0f;
-        for (ModuleButton button : visibleButtons()) h += button.getHeight();
+        for (ModuleButton button : buttons) h += button.getHeight();
         return h;
     }
 
     private float viewHeight() {
-        return Math.min(contentHeight(), Math.max(0f, gui.getMaxPanelHeight()));
+        return Math.min(contentHeight(), Math.max(0f, host.getMaxPanelHeight()));
     }
 
     private float maxScroll() {
@@ -130,7 +93,7 @@ public class Panel implements GuiSection {
         return getWidth() - SCROLLBAR_W - 2f;
     }
 
-    /** The content width set by the window. */
+    /** The content width set by the column layout. */
     public float getWidth() {
         return forcedWidth <= 0f ? PREFERRED_WIDTH : forcedWidth;
     }
@@ -145,26 +108,6 @@ public class Panel implements GuiSection {
 
     public boolean contains(float mx, float my) {
         return mx >= x && mx <= x + getWidth() && my >= y && my <= y + getHeight();
-    }
-
-    /** Scrolls just far enough that the given row is visible, used by search navigation. */
-    public void scrollTo(ModuleButton target) {
-        float top = 0f;
-        boolean found = false;
-        for (ModuleButton button : visibleButtons()) {
-            if (button == target) {
-                found = true;
-                break;
-            }
-            top += button.getHeight();
-        }
-        if (!found) return;
-        float view = viewHeight();
-        if (top < scroll) scroll = top;
-        else if (top + target.getHeight() > scroll + view) {
-            scroll = top + target.getHeight() - view;
-        }
-        scroll = clampScroll(scroll);
     }
 
     public void scrollBy(float amount) {
@@ -210,11 +153,9 @@ public class Panel implements GuiSection {
         if (view <= 0f) return;
         float inner = bodyWidth();
         float by = y - scroll;
-        RenderUtil.enableScissor(x, y, width, view, ClickGUI.pixelsPerUnit());
-        RenderUtil.setSearchHighlight(gui.getSearchField().isFiltering()
-                ? gui.getSearchField().query() : null);
+        RenderUtil.enableScissor(x, y, width, view, GuiMetrics.pixelsPerUnit());
         try {
-            for (ModuleButton button : visibleButtons()) {
+            for (ModuleButton button : buttons) {
                 float bh = button.getHeight();
                 if (by + bh > y && by < y + view) {
                     button.setPosition(x, by, inner);
@@ -223,8 +164,6 @@ public class Panel implements GuiSection {
                 by += bh;
             }
         } finally {
-            // The query must not leak into headers or the search field.
-            RenderUtil.setSearchHighlight(null);
             RenderUtil.disableScissor();
         }
 
@@ -280,7 +219,7 @@ public class Panel implements GuiSection {
         if (mx > x + bodyWidth()) return false;
 
         float by = y - scroll;
-        for (ModuleButton moduleButton : visibleButtons()) {
+        for (ModuleButton moduleButton : buttons) {
             float bh = moduleButton.getHeight();
             if (by + bh > y && my >= by && my <= by + bh) {
                 return moduleButton.onClick(mx, my, button);
@@ -290,7 +229,7 @@ public class Panel implements GuiSection {
         return false;
     }
 
-    public ClickGUI getGui() {
-        return gui;
+    public MenuHost getHost() {
+        return host;
     }
 }

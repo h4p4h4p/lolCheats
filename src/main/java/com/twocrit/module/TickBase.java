@@ -43,8 +43,8 @@ public class TickBase extends Module {
             new SliderSetting("Ticks", 3, 1, 20, 1);
     private final SliderSetting rangeSetting =
             new SliderSetting("Range", 4.0D, 1.0D, 8.0D, 0.5D);
-    private final BooleanSetting onlyWithKillAuraSetting =
-            new BooleanSetting("Only With KillAura", true);
+    private final BooleanSetting onlyWithAuraSetting =
+            new BooleanSetting("Only With Aura", true);
     private final SliderSetting cooldownSetting =
             new SliderSetting("Cooldown (ticks)", 20, 0, 100, 1);
     private final BooleanSetting pauseOnFlagSetting =
@@ -68,7 +68,7 @@ public class TickBase extends Module {
         settings.add(speedSetting);
         settings.add(ticksSetting);
         settings.add(rangeSetting);
-        settings.add(onlyWithKillAuraSetting);
+        settings.add(onlyWithAuraSetting);
         settings.add(cooldownSetting);
         settings.add(pauseOnFlagSetting);
         PacketBus.subscribe("TickBase", PacketBus.Direction.INBOUND, 0, this::onPacket);
@@ -153,7 +153,7 @@ public class TickBase extends Module {
     }
 
     private boolean hasTarget(EntityPlayerSP player) {
-        if (onlyWithKillAuraSetting.getValue() && !KillAura.hasTarget()) return false;
+        if (onlyWithAuraSetting.getValue() && !Aura.hasTarget()) return false;
 
         double range = rangeSetting.getValue();
         double best = range * range;

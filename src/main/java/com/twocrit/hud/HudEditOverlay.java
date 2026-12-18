@@ -18,14 +18,12 @@ import java.util.List;
 
 /**
  * Direct, on-canvas HUD editing. There is no separate editor screen: while the chat is
- * open the cursor is visible, so a HUD row can be clicked and dragged, and a selected
- * text row is edited by typing. Editing stays inactive in every other screen, so the
- * ClickGUI, inventory and menus keep their own clicks and keys.
+ * open the cursor is visible, so a HUD row can be clicked, dragged and scaled. Editing
+ * stays inactive in every other screen, so the ClickGUI, inventory and menus keep their
+ * own clicks and keys.
  */
 public class HudEditOverlay {
 
-    private static final int MAX_TEXT_LENGTH = 128;
-    private static final long CARET_BLINK_MS = 500L;
     private static final int RESIZE_HANDLE = 8;
     /** A dragged scale this close to 1x lands exactly on 1x. */
     private static final float SCALE_SNAP_RANGE = 0.05F;
@@ -43,7 +41,6 @@ public class HudEditOverlay {
     private float resizeStartScale;
     private float resizeBaseWidth;
     private float resizeBaseHeight;
-    private int caret;
     private boolean swallowRelease;
 
     public HudEditOverlay(HudManager hud) {
@@ -51,13 +48,12 @@ public class HudEditOverlay {
         MinecraftForge.EVENT_BUS.register(this);
     }
 
-    /** Drops the current edit target, saving any text change first. */
+    /** Drops the current edit target and saves its position or scale. */
     public void clearSelection() {
         boolean hadSelection = selected != null;
         selected = null;
         dragging = null;
         resizing = null;
-        caret = 0;
         if (hadSelection) save();
     }
 
@@ -74,9 +70,7 @@ public class HudEditOverlay {
             for (HudElement element : elements) {
                 if (!element.isEnabled()) continue;
                 hud.renderEditable(element);
-                boolean emptyText = element instanceof TextHudElement
-                        && ((TextHudElement) element).getText().isEmpty();
-                if (emptyText || element.getWidth() == 0 || element.getHeight() == 0) {
+                if (element.getWidth() == 0 || element.getHeight() == 0) {
                     RenderUtil.drawGuiString(element.getDisplayName(), element.getX(), element.getY(),
                             Theme.TEXT_FAINT);
                 }
@@ -90,9 +84,6 @@ public class HudEditOverlay {
             if (selected != null && selected.isEnabled()) {
                 drawOutline(selected, Theme.ACCENT);
                 drawResizeHandle(selected, Theme.ACCENT);
-                if (selected instanceof TextHudElement) {
-                    drawCaret((TextHudElement) selected);
-                }
             }
         } finally {
             GuiFont.endBatch();
@@ -112,8 +103,6 @@ public class HudEditOverlay {
         if (selected != hit) {
             clearSelection();
             selected = hit;
-            caret = hit instanceof TextHudElement
-                    ? ((TextHudElement) hit).getText().length() : 0;
         }
         if (isInResizeHandle(hit, mouseX, mouseY)) {
             // Freeze an auto-positioned row first, so scaling grows from its visible corner
@@ -150,82 +139,23 @@ public class HudEditOverlay {
     public boolean keyTyped(char typedChar, int keyCode) {
         if (selected == null) return false;
 
-        boolean shift = Keyboard.isKeyDown(Keyboard.KEY_LSHIFT)
-                || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
-        boolean ctrl = Keyboard.isKeyDown(Keyboard.KEY_LCONTROL)
-                || Keyboard.isKeyDown(Keyboard.KEY_RCONTROL);
-
-        // Arrow keys nudge the selected element one pixel (ten with Shift). Text rows keep
-        // plain arrows for the caret; Ctrl+arrow nudges those instead.
         boolean arrow = keyCode == Keyboard.KEY_LEFT || keyCode == Keyboard.KEY_RIGHT
                 || keyCode == Keyboard.KEY_UP || keyCode == Keyboard.KEY_DOWN;
-        if (arrow && (!(selected instanceof TextHudElement) || ctrl || shift)) {
-            int step = shift ? 10 : 1;
-            int dx = keyCode == Keyboard.KEY_LEFT ? -step
-                    : (keyCode == Keyboard.KEY_RIGHT ? step : 0);
-            int dy = keyCode == Keyboard.KEY_UP ? -step
-                    : (keyCode == Keyboard.KEY_DOWN ? step : 0);
-            ScaledResolution sr = new ScaledResolution(mc);
-            int maxX = Math.max(0, sr.getScaledWidth() - selected.getHitWidth());
-            int maxY = Math.max(0, sr.getScaledHeight() - selected.getHitHeight());
-            selected.setX(Math.max(0, Math.min(maxX, selected.getX() + dx)));
-            selected.setY(Math.max(0, Math.min(maxY, selected.getY() + dy)));
-            return true;
-        }
+        if (!arrow) return false;
 
-        if (!(selected instanceof TextHudElement)) return false;
-        TextHudElement element = (TextHudElement) selected;
-
-        // A text row's padding is the space its background plate and hitbox keep around the
-        // line; [ and ] trim or grow it while the row is selected.
-        if (keyCode == Keyboard.KEY_LBRACKET || keyCode == Keyboard.KEY_RBRACKET) {
-            element.setPadding(element.getPadding()
-                    + (keyCode == Keyboard.KEY_RBRACKET ? 1 : -1));
-            return true;
-        }
-
-        String text = element.getText();
-        caret = Math.max(0, Math.min(caret, text.length()));
-
-        if (keyCode == Keyboard.KEY_ESCAPE || keyCode == Keyboard.KEY_RETURN
-                || keyCode == Keyboard.KEY_NUMPADENTER) {
-            clearSelection();
-            return true;
-        }
-        if (keyCode == Keyboard.KEY_BACK) {
-            if (caret > 0) {
-                element.setText(text.substring(0, caret - 1) + text.substring(caret));
-                caret--;
-            }
-            return true;
-        }
-        if (keyCode == Keyboard.KEY_DELETE) {
-            if (caret < text.length()) {
-                element.setText(text.substring(0, caret) + text.substring(caret + 1));
-            }
-            return true;
-        }
-        if (keyCode == Keyboard.KEY_LEFT) {
-            if (caret > 0) caret--;
-            return true;
-        }
-        if (keyCode == Keyboard.KEY_RIGHT) {
-            if (caret < text.length()) caret++;
-            return true;
-        }
-        if (keyCode == Keyboard.KEY_HOME) {
-            caret = 0;
-            return true;
-        }
-        if (keyCode == Keyboard.KEY_END) {
-            caret = text.length();
-            return true;
-        }
-        if (typedChar >= ' ' && typedChar != 127 && text.length() < MAX_TEXT_LENGTH) {
-            element.setText(text.substring(0, caret) + typedChar + text.substring(caret));
-            caret++;
-        }
-        // Every key belongs to the active line until Enter or Escape ends editing.
+        // Arrow keys nudge the selected element one pixel (ten with Shift).
+        boolean shift = Keyboard.isKeyDown(Keyboard.KEY_LSHIFT)
+                || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
+        int step = shift ? 10 : 1;
+        int dx = keyCode == Keyboard.KEY_LEFT ? -step
+                : (keyCode == Keyboard.KEY_RIGHT ? step : 0);
+        int dy = keyCode == Keyboard.KEY_UP ? -step
+                : (keyCode == Keyboard.KEY_DOWN ? step : 0);
+        ScaledResolution sr = new ScaledResolution(mc);
+        int maxX = Math.max(0, sr.getScaledWidth() - selected.getHitWidth());
+        int maxY = Math.max(0, sr.getScaledHeight() - selected.getHitHeight());
+        selected.setX(Math.max(0, Math.min(maxX, selected.getX() + dx)));
+        selected.setY(Math.max(0, Math.min(maxY, selected.getY() + dy)));
         return true;
     }
 
@@ -268,8 +198,7 @@ public class HudEditOverlay {
         if (!Keyboard.getEventKeyState() && key != 0) return;
         if (key == 0 && character < ' ') return;
 
-        // Only swallow a key the editor actually used; otherwise chat keeps working while a
-        // non-text element happens to be selected.
+        // Only swallow a key the editor actually used; the chat keeps working otherwise.
         if (keyTyped(character, key)) event.setCanceled(true);
     }
 
@@ -282,7 +211,6 @@ public class HudEditOverlay {
         selected = null;
         dragging = null;
         resizing = null;
-        caret = 0;
         swallowRelease = false;
         if (hadSelection) save();
     }
@@ -358,20 +286,6 @@ public class HudEditOverlay {
         RenderUtil.drawRect(x, y + h - 1, w, 1, color);
         RenderUtil.drawRect(x, y, 1, h, color);
         RenderUtil.drawRect(x + w - 1, y, 1, h, color);
-    }
-
-    private void drawCaret(TextHudElement element) {
-        if ((System.currentTimeMillis() / CARET_BLINK_MS) % 2L != 0L) return;
-        String text = element.getText();
-        int index = Math.max(0, Math.min(caret, text.length()));
-        String before = hud.resolve(text.substring(0, index));
-        float scale = element.getScale();
-        float x = element.getX() + scale * (element.getPadding()
-                + RenderUtil.getGuiTextWidth(before));
-        float y = element.getY() + scale * element.getPadding();
-        RenderUtil.drawRect(x, y, Math.max(1.0F, scale),
-                Math.max(1.0F, element.getHeight() * scale - scale * element.getPadding() * 2.0F),
-                Theme.TEXT);
     }
 
     private void save() {

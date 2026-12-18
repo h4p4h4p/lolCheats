@@ -64,7 +64,7 @@ public class Criticals extends Module {
     public static final String MODE_VERUS = "Verus";
     public static final String MODE_FAKE = "Fake";
 
-    private static final String HANDLER_NAME = "twocrit_criticals";
+    private static final String HANDLER_NAME = "lolcheats_criticals";
 
     private final ModeSetting modeSetting = new ModeSetting("Mode", new String[]{
             MODE_JUMP, MODE_PACKET, MODE_AIR, MODE_NCP, MODE_CUSTOM, MODE_REWOUND,
@@ -75,8 +75,8 @@ public class Criticals extends Module {
             new SliderSetting("Delay (ms)", "Delay", 0.0D, 0.0D, 1000.0D, 25.0D);
     private final SliderSetting hurtTimeSetting =
             new SliderSetting("Hurt Time", "HurtTime", 10.0D, 0.0D, 10.0D, 1.0D);
-    private final BooleanSetting onlyKillAuraSetting =
-            new BooleanSetting("Only while KillAura Target", "OnlyKillAuraTarget", false);
+    private final BooleanSetting onlyAuraSetting =
+            new BooleanSetting("Only while Aura Target", "OnlyAuraTarget", false);
     private final BooleanSetting onlyJumpKeySetting =
             new BooleanSetting("Only while Jump Key", "OnlyWhileJumpKey", false);
     private final BooleanSetting blockCheckSetting =
@@ -129,7 +129,7 @@ public class Criticals extends Module {
         settings.add(modeSetting);
         settings.add(delaySetting);
         settings.add(hurtTimeSetting);
-        settings.add(onlyKillAuraSetting);
+        settings.add(onlyAuraSetting);
         settings.add(onlyJumpKeySetting);
         settings.add(blockCheckSetting);
         visualsEnabledSetting.setGroup("Render");
@@ -271,7 +271,7 @@ public class Criticals extends Module {
             EntityLivingBase looked = (EntityLivingBase) mc.objectMouseOver.entityHit;
             if (isValidTarget(player, looked)) return looked;
         }
-        if (!KillAura.hasTarget()) return null;
+        if (!Aura.hasTarget()) return null;
 
         double range = jumpRangeSetting.getValue();
         AxisAlignedBB area = player.getEntityBoundingBox().expand(range, 1.0D, range);
@@ -312,7 +312,7 @@ public class Criticals extends Module {
                 || mc.theWorld.isMaterialInBB(player.getEntityBoundingBox(), Material.web)
                 || player.isRiding()) return false;
         if (player.isPotionActive(Potion.blindness) || player.capabilities.isFlying) return false;
-        if (onlyKillAuraSetting.getValue() && !KillAura.hasTarget()) return false;
+        if (onlyAuraSetting.getValue() && !Aura.hasTarget()) return false;
         if (onlyJumpKeySetting.getValue() && !mc.gameSettings.keyBindJump.isKeyDown()) return false;
         return true;
     }

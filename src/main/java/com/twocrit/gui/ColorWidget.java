@@ -57,9 +57,11 @@ public class ColorWidget extends Widget implements TextInput, Popups.Popup {
 
     @Override
     public void draw(float mx, float my) {
+        boolean imGui = ImGuiTheme.active();
         boolean hovered = contains(mx, my);
         RenderUtil.drawGuiString(NameFormat.setting(setting), x + 6,
-                RenderUtil.guiTextY(y, height), hovered ? Theme.TEXT : Theme.TEXT_GRAY);
+                RenderUtil.guiTextY(y, height), imGui ? ImGuiTheme.TEXT
+                        : (hovered ? Theme.TEXT : Theme.TEXT_GRAY));
 
         int shown = currentColor();
         String hex = text();
@@ -70,19 +72,26 @@ public class ColorWidget extends Widget implements TextInput, Popups.Popup {
         float swatchY = y + height / 2f - SWATCH / 2f;
 
         if (capturing) {
-            RenderUtil.drawRect(textX - 3, y + 1, textW + 6, height - 2, Theme.accentField());
+            RenderUtil.drawRect(textX - 3, y + 1, textW + 6, height - 2,
+                    imGui ? ImGuiTheme.FRAME_BG_ACTIVE : Theme.accentField());
         }
 
         RenderUtil.drawRect(swatchX - 1, swatchY - 1, SWATCH + 2, SWATCH + 2,
-                Popups.isOpen(this) ? Theme.ACCENT : Theme.SWATCH_RING);
+                imGui ? (Popups.isOpen(this) ? ImGuiTheme.CHECK : ImGuiTheme.BORDER)
+                        : (Popups.isOpen(this) ? Theme.ACCENT : Theme.SWATCH_RING));
         drawChecker(swatchX, swatchY, SWATCH, SWATCH, 2f);
         RenderUtil.drawRect(swatchX, swatchY, SWATCH, SWATCH, shown);
 
-        drawLegible(hex, textX, RenderUtil.guiTextY(y, height), shown);
+        if (imGui) {
+            RenderUtil.drawGuiString(hex, textX, RenderUtil.guiTextY(y, height),
+                    ImGuiTheme.TEXT);
+        } else {
+            drawLegible(hex, textX, RenderUtil.guiTextY(y, height), shown);
+        }
 
         if (capturing && (System.currentTimeMillis() / 450L) % 2 == 0) {
             RenderUtil.drawRect(textX + textW + 1, RenderUtil.guiTextY(y, height), 1,
-                    RenderUtil.getGuiTextHeight(), MARKER);
+                    RenderUtil.getGuiTextHeight(), imGui ? ImGuiTheme.TEXT : MARKER);
         }
     }
 
@@ -109,8 +118,10 @@ public class ColorWidget extends Widget implements TextInput, Popups.Popup {
         float py = popupY();
         float pw = popupW();
         float ph = popupH();
-        RenderUtil.drawRect(px - 1, py - 1, pw + 2, ph + 2, Theme.POPUP_BORDER);
-        RenderUtil.drawRect(px, py, pw, ph, Theme.POPUP_BG);
+        boolean imGui = ImGuiTheme.active();
+        RenderUtil.drawRect(px - 1, py - 1, pw + 2, ph + 2,
+                imGui ? ImGuiTheme.BORDER : Theme.POPUP_BORDER);
+        RenderUtil.drawRect(px, py, pw, ph, imGui ? ImGuiTheme.POPUP_BG : Theme.POPUP_BG);
 
         float sx = svX();
         float sy = svY();
@@ -149,9 +160,10 @@ public class ColorWidget extends Widget implements TextInput, Popups.Popup {
         float hexW = hexW();
         if (capturing) {
             RenderUtil.drawRect(hexX - 1, hexY - 1, hexW + 2, HEX_H + 2,
-                    Theme.accentFieldStrong());
+                    imGui ? ImGuiTheme.FRAME_BG_ACTIVE : Theme.accentFieldStrong());
         }
-        RenderUtil.drawRect(hexX, hexY, hexW, HEX_H, Theme.FIELD_BG);
+        RenderUtil.drawRect(hexX, hexY, hexW, HEX_H,
+                imGui ? ImGuiTheme.FRAME_BG : Theme.FIELD_BG);
 
         float previewX = hexX + hexW - SWATCH - 3f;
         float previewY = hexY + (HEX_H - SWATCH) * 0.5f;
@@ -159,10 +171,12 @@ public class ColorWidget extends Widget implements TextInput, Popups.Popup {
         RenderUtil.drawRect(previewX, previewY, SWATCH, SWATCH, setting.getValue());
 
         String hex = text();
-        RenderUtil.drawGuiString(hex, hexX + 4f, RenderUtil.guiTextY(hexY, HEX_H), Theme.TEXT);
+        RenderUtil.drawGuiString(hex, hexX + 4f, RenderUtil.guiTextY(hexY, HEX_H),
+                ImGuiTheme.TEXT);
         if (capturing && (System.currentTimeMillis() / 450L) % 2 == 0) {
             RenderUtil.drawRect(hexX + 4f + RenderUtil.getGuiTextWidth(hex),
-                    RenderUtil.guiTextY(hexY, HEX_H), 1, RenderUtil.getGuiTextHeight(), MARKER);
+                    RenderUtil.guiTextY(hexY, HEX_H), 1, RenderUtil.getGuiTextHeight(),
+                    imGui ? ImGuiTheme.TEXT : MARKER);
         }
     }
 

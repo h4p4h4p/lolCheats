@@ -1,7 +1,7 @@
 [
   {
-    "modid": "twocrit",
-    "name": "TwoCrit",
+    "modid": "lolcheats",
+    "name": "lolCheats",
     "description": "Combat and utility modules for 1.8.9.",
     "version": "${version}",
     "mcversion": "${mcversion}",
@@ -9,7 +9,7 @@
     "updateUrl": "",
     "authorList": [],
     "credits": "",
-    "logoFile": "assets/twocrit/textures/gui/twocrit64x64.png",
+    "logoFile": "assets/lolcheats/textures/gui/lolcheats64x64.png",
     "screenshots": [],
     "dependencies": []
   }

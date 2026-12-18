@@ -4,12 +4,14 @@ import com.twocrit.alt.AltMenuHook;
 import com.twocrit.alt.AltStore;
 import com.twocrit.command.CommandManager;
 import com.twocrit.config.ConfigManager;
-import com.twocrit.gui.ClickGUI;
+import com.twocrit.gui.ClassicClickGUI;
+import com.twocrit.gui.ImGuiClickGUI;
 import com.twocrit.hud.HudEditOverlay;
 import com.twocrit.hud.HudManager;
 import com.twocrit.module.HUD;
 import com.twocrit.module.Module;
 import com.twocrit.module.ModuleManager;
+import com.twocrit.util.BindKeys;
 import com.twocrit.util.FallDistanceTracker;
 import com.twocrit.util.Friends;
 import com.twocrit.util.PacketHoldCoordinator;
@@ -19,6 +21,7 @@ import com.twocrit.util.MotionArbiter;
 import com.twocrit.util.PacketBus;
 import com.twocrit.util.RotationManager;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.settings.KeyBinding;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.common.MinecraftForge;
@@ -32,20 +35,21 @@ import org.lwjgl.input.Keyboard;
 @Mod(modid = TwoCrit.MODID, name = TwoCrit.NAME, version = TwoCrit.VERSION)
 public class TwoCrit {
 
-    public static final String MODID = "twocrit";
-    public static final String NAME = "TwoCrit";
-    public static final String VERSION = "0.4-beta";
+    public static final String MODID = "lolcheats";
+    public static final String NAME = "lolCheats";
+    public static final String VERSION = "0.5";
 
     public static TwoCrit INSTANCE;
 
     public ModuleManager moduleManager;
     public ConfigManager configManager;
-    public ClickGUI clickGui;
+    public ClassicClickGUI classicClickGui;
+    public ImGuiClickGUI imGuiClickGUI;
     public CommandManager commandManager;
     public HudManager hudManager;
     public HudEditOverlay hudEditOverlay;
 
-    public final KeyBinding clickGuiKey = new KeyBinding("ClickGUI", Keyboard.KEY_K, "TwoCrit");
+    public final KeyBinding clickGuiKey = new KeyBinding("ClickGUI", Keyboard.KEY_K, NAME);
 
     private final Minecraft mc = Minecraft.getMinecraft();
 
@@ -66,7 +70,8 @@ public class TwoCrit {
         InventoryStateTracker.init();
         FallDistanceTracker.init();
         moduleManager = new ModuleManager();
-        clickGui = new ClickGUI();
+        classicClickGui = new ClassicClickGUI();
+        imGuiClickGUI = new ImGuiClickGUI();
         commandManager = new CommandManager();
         hudManager = new HudManager();
         hudEditOverlay = new HudEditOverlay(hudManager);
@@ -91,14 +96,30 @@ public class TwoCrit {
     public void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         if (clickGuiKey.isPressed()) {
-            if (mc.currentScreen != null && mc.currentScreen instanceof ClickGUI) {
+            if (mc.currentScreen != null && isClickGuiScreen(mc.currentScreen)) {
                 mc.displayGuiScreen(null);
             } else if (mc.currentScreen == null) {
-                mc.displayGuiScreen(clickGui);
+                openClickGui();
             }
         }
         updateModuleKeys();
         applyAccent();
+    }
+
+    /** True for every screen the GUI Style setting can open. */
+    public static boolean isClickGuiScreen(GuiScreen screen) {
+        return screen instanceof ClassicClickGUI || screen instanceof ImGuiClickGUI;
+    }
+
+    /** Opens the screen picked by the HUD's GUI Style setting. */
+    public void openClickGui() {
+        HUD hud = HUD.get();
+        String style = hud == null ? HUD.GUI_STYLE_CLICKGUI : hud.getGuiStyle();
+        if (HUD.GUI_STYLE_IMGUI.equals(style)) {
+            mc.displayGuiScreen(imGuiClickGUI);
+        } else {
+            mc.displayGuiScreen(classicClickGui);
+        }
     }
 
     /** The HUD colour widget is the accent source; rainbow mode keeps overriding it. */
@@ -111,8 +132,12 @@ public class TwoCrit {
     private void updateModuleKeys() {
         boolean guiOpen = mc.currentScreen != null;
         for (Module module : moduleManager.getModules()) {
+            if (!module.canBind()) {
+                module.setBindDown(false);
+                continue;
+            }
             int key = module.getKey();
-            boolean down = key > 0 && key < 256 && Keyboard.isKeyDown(key);
+            boolean down = BindKeys.isDown(key);
             boolean wasDown = module.isBindDown();
             module.setBindDown(down);
 

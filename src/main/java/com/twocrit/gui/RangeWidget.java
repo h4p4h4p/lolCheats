@@ -33,6 +33,10 @@ public class RangeWidget extends Widget implements TextInput {
 
     @Override
     public void draw(float mx, float my) {
+        if (ImGuiTheme.active()) {
+            drawImGui(mx, my);
+            return;
+        }
         if (draggingLow || draggingHigh) {
             if (Mouse.isButtonDown(0)) {
                 update(mx);
@@ -64,6 +68,54 @@ public class RangeWidget extends Widget implements TextInput {
             RenderUtil.drawRect(valueX + RenderUtil.getGuiTextWidth(value) + 1, RenderUtil.guiTextY(y, height), 1,
                     RenderUtil.getGuiTextHeight(), MARKER);
         }
+    }
+
+    /** ImGui's DragFloatRange2: one sharp frame, a fill between the two grabs. */
+    private void drawImGui(float mx, float my) {
+        if (draggingLow || draggingHigh) {
+            if (Mouse.isButtonDown(0)) {
+                update(mx);
+            } else {
+                draggingLow = false;
+                draggingHigh = false;
+                TwoCrit.scheduleSave();
+            }
+        }
+
+        boolean hovered = contains(mx, my);
+        computeImGuiTrack();
+        float lowX = knobX(setting.getLow());
+        float highX = knobX(setting.getHigh());
+
+        RenderUtil.drawGuiString(NameFormat.setting(setting), x + 6,
+                RenderUtil.guiTextY(y, height), ImGuiTheme.TEXT);
+        RenderUtil.drawRect(trackX, y + 1f, trackW, height - 2f,
+                ImGuiTheme.frameBg(hovered, draggingLow || draggingHigh));
+        float fillStart = Math.min(lowX, highX);
+        float fillWidth = Math.abs(highX - lowX);
+        if (fillWidth >= 1f) {
+            RenderUtil.drawRect(fillStart, y + 1f, fillWidth, height - 2f,
+                    ImGuiTheme.SLIDER_GRAB);
+        }
+        RenderUtil.drawRect(Math.max(trackX, lowX - 2f), y + 1f, 4f, height - 2f,
+                ImGuiTheme.SLIDER_GRAB_ACTIVE);
+        RenderUtil.drawRect(Math.min(highX - 2f, trackX + trackW - 4f), y + 1f, 4f,
+                height - 2f, ImGuiTheme.SLIDER_GRAB_ACTIVE);
+
+        String value = display();
+        float valueWidth = RenderUtil.getGuiTextWidth(value);
+        float valueX = trackX + (trackW - valueWidth) / 2f;
+        RenderUtil.drawGuiString(value, valueX, RenderUtil.guiTextY(y, height),
+                ImGuiTheme.TEXT);
+        if (capturing && (System.currentTimeMillis() / 450L) % 2 == 0) {
+            RenderUtil.drawRect(valueX + valueWidth + 1f, RenderUtil.guiTextY(y, height),
+                    1f, RenderUtil.getGuiTextHeight(), ImGuiTheme.TEXT);
+        }
+    }
+
+    private void computeImGuiTrack() {
+        trackX = x + 6f + RenderUtil.getGuiTextWidth(NameFormat.setting(setting)) + 8f;
+        trackW = Math.max(24f, x + width - 6f - trackX);
     }
 
     private String display() {
@@ -104,6 +156,38 @@ public class RangeWidget extends Widget implements TextInput {
 
     @Override
     public boolean onClick(float mx, float my, int button) {
+        if (ImGuiTheme.active()) {
+            computeImGuiTrack();
+            boolean inside = mx >= trackX && mx <= trackX + trackW
+                    && my >= y && my <= y + height;
+            if (!inside) return false;
+            String shown = display();
+            float shownWidth = RenderUtil.getGuiTextWidth(shown);
+            float shownX = trackX + (trackW - shownWidth) / 2f;
+            boolean onValue = mx >= shownX - 2f && mx <= shownX + shownWidth + 2f;
+            if (button == 1 || (button == 0 && onValue)) {
+                capturing = true;
+                draggingLow = false;
+                draggingHigh = false;
+                buffer.setLength(0);
+                return true;
+            }
+            if (button != 0) return false;
+            if (capturing) return true;
+            float lowX = knobX(setting.getLow());
+            float highX = knobX(setting.getHigh());
+            if (Math.abs(highX - lowX) <= 1.0f) {
+                boolean upper = mx >= lowX;
+                draggingLow = !upper;
+                draggingHigh = upper;
+            } else {
+                boolean lowSide = Math.abs(mx - lowX) <= Math.abs(mx - highX);
+                draggingLow = lowSide;
+                draggingHigh = !lowSide;
+            }
+            update(mx);
+            return true;
+        }
         if (button != 0) return false;
         computeTrack();
         if (hitsTextField(mx, my)) {
@@ -152,6 +236,11 @@ public class RangeWidget extends Widget implements TextInput {
 
     @Override
     public boolean hitsTextField(float mx, float my) {
+        if (ImGuiTheme.active()) {
+            computeImGuiTrack();
+            return mx >= trackX && mx <= trackX + trackW
+                    && my >= y && my <= y + height;
+        }
         String shown = format(setting.getLow()) + "-" + format(setting.getHigh());
         float vw = RenderUtil.getGuiTextWidth(shown);
         float vx = x + width - 6 - vw;

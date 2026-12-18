@@ -38,7 +38,7 @@ import java.util.Locale;
  */
 public class AntiPacketKick extends Module {
 
-    private static final String HANDLER_NAME = "twocrit_antipacketkick";
+    private static final String HANDLER_NAME = "lolcheats_antipacketkick";
 
     /** Enough for a burst of malformed packets, low enough to stop an endless error loop. */
     private static final int MAX_EXCEPTIONS_PER_SECOND = 64;

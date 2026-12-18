@@ -1,6 +1,6 @@
 package com.twocrit.settings;
 
-import org.lwjgl.input.Keyboard;
+import com.twocrit.util.BindKeys;
 
 /** A single key a module reads directly, such as Scaffold's tower key. */
 public class KeySetting extends Setting {
@@ -24,13 +24,11 @@ public class KeySetting extends Setting {
     }
 
     public boolean isBound() {
-        return value > 0 && value < 256;
+        return BindKeys.isBound(value);
     }
 
     public String keyName() {
-        if (!isBound()) return "None";
-        String name = Keyboard.getKeyName(value);
-        return name == null || name.isEmpty() ? "Key " + value : name;
+        return BindKeys.name(value);
     }
 
     @Override
@@ -45,6 +43,6 @@ public class KeySetting extends Setting {
         } catch (NumberFormatException ignored) {
             value = NONE;
         }
-        if (value < 0 || value > 255) value = NONE;
+        if (value != NONE && !BindKeys.isBound(value)) value = NONE;
     }
 }

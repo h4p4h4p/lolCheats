@@ -5,9 +5,14 @@ import com.twocrit.gui.Theme;
 import com.twocrit.module.Module;
 import com.twocrit.module.Scaffold;
 import com.twocrit.util.RenderUtil;
+import net.minecraft.client.Minecraft;
+import net.minecraft.item.ItemStack;
 
-/** The Scaffold block counter: blocks placed and blocks left in the hotbar. */
+/** Brutality's Scaffold block counter: the held block icon and the blocks left. */
 public class ScaffoldBlocksHudElement extends HudElement {
+
+    private static final int ICON = 16;
+    private static final int GAP = 4;
 
     public ScaffoldBlocksHudElement() {
         x = 2;
@@ -28,8 +33,8 @@ public class ScaffoldBlocksHudElement extends HudElement {
     public int getWidth() {
         if (!isVisible()) return 0;
         Scaffold scaffold = scaffold();
-        return RenderUtil.getGuiTextWidthInt(
-                scaffold.getPlacedBlocks() + suffix(scaffold));
+        return (scaffold.counterStack() != null ? ICON + GAP : 0)
+                + RenderUtil.getGuiTextWidthInt(text(scaffold));
     }
 
     @Override
@@ -52,21 +57,27 @@ public class ScaffoldBlocksHudElement extends HudElement {
     public void render(int x, int y) {
         if (!isVisible()) return;
         Scaffold scaffold = scaffold();
-
-        String placed = Integer.toString(scaffold.getPlacedBlocks());
-        RenderUtil.drawGuiStringShadow(placed, x, y, Theme.ACCENT);
-        RenderUtil.drawGuiStringShadow(suffix(scaffold),
-                x + RenderUtil.getGuiTextWidth(placed), y, Theme.TEXT_GRAY);
+        ItemStack stack = scaffold.counterStack();
+        int textX = x;
+        if (stack != null) {
+            RenderUtil.GlState state = RenderUtil.saveGlState();
+            try {
+                Minecraft.getMinecraft().getRenderItem().renderItemIntoGUI(stack, x, y - 4);
+            } finally {
+                RenderUtil.restoreGlState(state);
+            }
+            textX += ICON + GAP;
+        }
+        RenderUtil.drawGuiStringShadow(text(scaffold), textX, y, Theme.ACCENT);
     }
 
     private int lineHeight() {
         return RenderUtil.getGuiTextHeightInt() + 1;
     }
 
-    private String suffix(Scaffold scaffold) {
-        int remaining = scaffold.placeableBlocks();
-        String left = remaining == Integer.MAX_VALUE ? "inf" : Integer.toString(remaining);
-        return " placed \u00b7 " + left + " left";
+    private static String text(Scaffold scaffold) {
+        if (scaffold == null) return "Blocks: 0";
+        return "Blocks: " + scaffold.placeableBlocks();
     }
 
     private Scaffold scaffold() {

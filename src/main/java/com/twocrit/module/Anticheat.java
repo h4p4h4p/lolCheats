@@ -289,7 +289,7 @@ public class Anticheat extends Module {
             boolean self = player == mc.thePlayer;
             if (self) {
                 // The local player is still checked for movement, which also exercises
-                // the client's own Speed, Sprint and NoSlowdown modules. Attacks are
+                // the client's own Speed, AutoSprint and NoSlowdown modules. Attacks are
                 // checked in onAttack.
                 if (selfSetting.getValue()) {
                     if (checksSetting.isSelected(CHECK_SPEED)) checkSpeed(player);
@@ -1217,7 +1217,7 @@ public class Anticheat extends Module {
             }
 
             // A click only exists while the attack key is held. KillAura
-            // attacks with it up; LeftClicker and a real click keep it down.
+            // attacks with it up; AutoClicker and a real click keep it down.
             if (mc.gameSettings != null && !mc.gameSettings.keyBindAttack.isKeyDown()) {
                 report(player, "KillAura", "auto attack");
             }

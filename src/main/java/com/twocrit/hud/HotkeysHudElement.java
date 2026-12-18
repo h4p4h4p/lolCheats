@@ -2,31 +2,25 @@ package com.twocrit.hud;
 
 import com.twocrit.TwoCrit;
 import com.twocrit.gui.Theme;
-import com.twocrit.module.HUD;
+import com.twocrit.module.Hotkeys;
 import com.twocrit.module.Module;
+import com.twocrit.util.BindKeys;
 import com.twocrit.util.NameFormat;
 import com.twocrit.util.RenderUtil;
-import org.lwjgl.input.Keyboard;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The hotkey list, movable while a screen is open. Until it is dragged it follows the
- * watermark: directly under it while the watermark shows, and at the top-left margin when
- * the watermark is hidden.
+ * The hotkey list as a HUD element. Until the user drags it, the list sits on the top-left
+ * corner. The Hotkeys module owns the on/off switch.
  */
 public class HotkeysHudElement extends HudElement {
 
     private static final int LINE_GAP = 1;
+    private static final int DEFAULT_MARGIN = 2;
 
-    private final WatermarkHudElement watermark;
-
-    public HotkeysHudElement(WatermarkHudElement watermark) {
-        this.watermark = watermark;
-        x = Integer.MIN_VALUE;
-        y = Integer.MIN_VALUE;
-    }
+    private boolean positioned;
 
     @Override
     public String getId() {
@@ -36,35 +30,6 @@ public class HotkeysHudElement extends HudElement {
     @Override
     public String getDisplayName() {
         return "Hotkeys";
-    }
-
-    @Override
-    public int getX() {
-        if (x != Integer.MIN_VALUE) return x;
-        return watermark.isVisible() ? watermark.getX() : 2;
-    }
-
-    @Override
-    public int getY() {
-        if (y != Integer.MIN_VALUE) return y;
-        if (!watermark.isVisible()) return 2;
-        return watermark.getY() + watermark.getScaledHeight() + 2;
-    }
-
-    /** Until it is dragged, the list keeps following the watermark. */
-    @Override
-    public boolean hasStoredPosition() {
-        return x != Integer.MIN_VALUE && y != Integer.MIN_VALUE;
-    }
-
-    @Override
-    public int getStoredX() {
-        return getX();
-    }
-
-    @Override
-    public int getStoredY() {
-        return getY();
     }
 
     @Override
@@ -92,9 +57,58 @@ public class HotkeysHudElement extends HudElement {
 
     @Override
     public boolean isEnabled() {
-        if (TwoCrit.INSTANCE == null || TwoCrit.INSTANCE.moduleManager == null) return false;
-        Module module = TwoCrit.INSTANCE.moduleManager.getModule("HUD");
-        return module instanceof HUD && module.isEnabled() && ((HUD) module).shouldShowHotkeys();
+        Hotkeys module = module();
+        return module != null && module.isEnabled();
+    }
+
+    @Override
+    public boolean hasStoredPosition() {
+        return positioned;
+    }
+
+    @Override
+    public int getX() {
+        return positioned ? x : DEFAULT_MARGIN;
+    }
+
+    @Override
+    public int getY() {
+        return positioned ? y : DEFAULT_MARGIN;
+    }
+
+    @Override
+    public int getStoredX() {
+        return positioned ? x : getX();
+    }
+
+    @Override
+    public int getStoredY() {
+        return positioned ? y : getY();
+    }
+
+    @Override
+    public void setX(int value) {
+        if (!positioned) {
+            y = getY();
+            positioned = true;
+        }
+        x = value;
+    }
+
+    @Override
+    public void setY(int value) {
+        if (!positioned) {
+            x = getX();
+            positioned = true;
+        }
+        y = value;
+    }
+
+    /** Restores both axes together so a config load cannot leave one side on its default. */
+    public void setPosition(int x, int y) {
+        this.x = x;
+        this.y = y;
+        this.positioned = true;
     }
 
     @Override
@@ -118,17 +132,23 @@ public class HotkeysHudElement extends HudElement {
         if (TwoCrit.INSTANCE == null || TwoCrit.INSTANCE.moduleManager == null) return rows;
 
         for (Module module : TwoCrit.INSTANCE.moduleManager.getModules()) {
-            if (module.getKey() > 0) rows.add(new Row(module, keyName(module)));
+            if (module.canBind() && BindKeys.isBound(module.getKey())) {
+                rows.add(new Row(module, keyName(module)));
+            }
         }
         rows.sort((a, b) -> a.module.getName().compareToIgnoreCase(b.module.getName()));
         return rows;
     }
 
     private String keyName(Module module) {
-        int key = module.getKey();
-        String name = key < 256 ? Keyboard.getKeyName(key) : null;
-        if (name == null || name.isEmpty()) name = "Key " + key;
+        String name = BindKeys.name(module.getKey());
         return "[" + (module.isHoldBind() ? name + " (Hold)" : name) + "]";
+    }
+
+    private Hotkeys module() {
+        if (TwoCrit.INSTANCE == null || TwoCrit.INSTANCE.moduleManager == null) return null;
+        Module module = TwoCrit.INSTANCE.moduleManager.getModule("Hotkeys");
+        return module instanceof Hotkeys ? (Hotkeys) module : null;
     }
 
     private static final class Row {

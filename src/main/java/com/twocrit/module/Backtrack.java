@@ -2,6 +2,8 @@ package com.twocrit.module;
 
 import com.twocrit.gui.Theme;
 import com.twocrit.settings.BooleanSetting;
+import com.twocrit.settings.ModeSetting;
+import com.twocrit.settings.Setting;
 import com.twocrit.settings.SliderSetting;
 import com.twocrit.util.ChamsRenderer;
 import com.twocrit.util.PacketHoldCoordinator;
@@ -13,8 +15,10 @@ import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.model.ModelBase;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.network.NetHandlerPlayClient;
+import net.minecraft.client.network.NetworkPlayerInfo;
 import net.minecraft.client.renderer.entity.RendererLivingEntity;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.network.Packet;
 import net.minecraft.network.ThreadQuickExitException;
@@ -42,25 +46,34 @@ import java.util.List;
 /**
  * Holds back an opponent's incoming position updates to create a short, closer "ghost".
  *
+ * <p>This is a combination of Moon's and Brutality's Backtrack. From Moon come the Pulse and
+ * Constant hold modes, the smooth delay ramp and the real-position render. From Brutality come
+ * the Fixed and Latency delay modes, the range and target filters and KillAura Only.
+ *
  * <p>Only the target's S14/S15/S16/S17 movement packets and S18 teleports are queued. Health,
  * velocity, chat, sound and the rest of the packet stream continue normally. The true server
  * position is reconstructed from those same packets, so the module can tell whether the ghost
- * is actually helping. When the real position is closer than the ghost, the queue is flushed
- * immediately instead of keeping a farther position.</p>
+ * is actually helping.
  *
- * <p>Only when Needed keeps the hold for targets the player is actively attacking. An attack
- * on the tracked player opens a short window, and the queue is released when no attack lands
- * inside it, so an idle target is never lagged. Manual clicks, LeftClicker and KillAura all
- * open the window, because they all attack through {@code PlayerControllerMP.attackEntity} and
- * its {@link AttackEntityEvent}.</p>
+ * <p>Pulse holds while the ghost is behind the real position, then releases everything when the
+ * real position gets closer than the ghost, comes inside 2.75 blocks, leaves the range or stays
+ * held for the delay. Constant releases each packet once it is as old as the delay; Smooth
+ * Increase ramps that delay by Max Increase each tick, so the hold grows from short to full.
  *
- * <p>Show Real Position draws that reconstructed position as a chams silhouette of the
- * target, so the real spot reads the same way as every other player visual.</p>
+ * <p>Delay Mode Latency takes the larger of the Delay slider and half the target's ping, capped
+ * at 400 ms, like Brutality. KillAura Only holds the Aura's current target and nothing else.
+ * The shared Targets filters decide which players are valid, so teammates and friends follow
+ * the same rows as every other combat module.
  *
- * <p>Server hit validation is still authoritative. This is a lag/ghost aid, not a spoofed reach
- * packet, and strict anti-cheats may flag or reject hits after a long hold.</p>
+ * <p>Show Real Position draws the reconstructed position as a chams silhouette. Server hit
+ * validation is still authoritative: this is a lag aid, not a spoofed reach packet.
  */
 public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
+
+    private static final String MODE_PULSE = "Pulse";
+    private static final String MODE_CONSTANT = "Constant";
+    private static final String DELAY_FIXED = "Fixed";
+    private static final String DELAY_LATENCY = "Latency";
 
     private static final double DISTANCE_EPSILON = 0.01D;
     private static final double REAL_POSITION_EPSILON = 0.01D;
@@ -71,16 +84,31 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
     private static final double MARKER_SNAP_DISTANCE = 6.0D;
     /** How long after an attack the target still counts as actively attacked. */
     private static final long ATTACK_ACTIVE_MS = 750L;
+    /** Moon releases the hold at this distance so the hit uses the real box. */
+    private static final double MIN_HOLD_DISTANCE = 2.75D;
+    /** Brutality's Latency mode never goes past this delay. */
+    private static final long MAX_LATENCY_DELAY = 400L;
     private static final Field S14_ENTITY_ID = resolveS14EntityId();
 
-    private final SliderSetting delaySetting = new SliderSetting("Delay (ms)", "Delay", 250, 50, 1000, 50);
-    private final SliderSetting rangeSetting = new SliderSetting("Range", 4.0, 0.0, 6.0, 0.1);
-    private final BooleanSetting onlyWhenNeedSetting = new BooleanSetting("Only when Needed", "Only When Need", true);
-    private final BooleanSetting realPositionSetting = new BooleanSetting("Show Real Position", true);
+    private final ModeSetting modeSetting = new ModeSetting("Mode",
+            new String[]{MODE_PULSE, MODE_CONSTANT}, 0);
+    private final SliderSetting delaySetting =
+            new SliderSetting("Delay (ms)", "Delay", 250, 50, 1000, 10);
+    private final ModeSetting delayModeSetting = new ModeSetting("Delay Mode",
+            new String[]{DELAY_FIXED, DELAY_LATENCY}, 0);
+    private final BooleanSetting smoothSetting = new BooleanSetting("Smooth Increase", true);
+    private final SliderSetting maxIncreaseSetting =
+            new SliderSetting("Max Increase", 10, 5, 200, 5);
+    private final SliderSetting rangeSetting = new SliderSetting("Range", 4.0, 2.0, 6.0, 0.1);
+    private final BooleanSetting killAuraOnlySetting = new BooleanSetting("KillAura Only", false);
+    private final BooleanSetting onlyWhenNeedSetting =
+            new BooleanSetting("Only when Needed", "Only When Need", true);
+    private final BooleanSetting realPositionSetting =
+            new BooleanSetting("Show Real Position", true);
 
     private final Minecraft mc = Minecraft.getMinecraft();
     private final Object lock = new Object();
-    private final Deque<Packet> queuedPackets = new ArrayDeque<>();
+    private final Deque<HeldPacket> queuedPackets = new ArrayDeque<>();
 
     private WorldClient lastWorld;
     private EntityPlayer target;
@@ -88,8 +116,8 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
     // Guarded by lock: the Netty handler and the client tick both touch this state.
     private int targetId = -1;
     private boolean holding;
-    private boolean draining;
     private long holdStartedAt;
+    private long constantDelay;
     private int lastAttackEntityId = -1;
     private long lastAttackAt;
     private double trueX;
@@ -105,12 +133,30 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
 
     public Backtrack() {
         super("Backtrack", Category.COMBAT);
+        settings.add(modeSetting);
         settings.add(delaySetting);
+        settings.add(delayModeSetting);
+        settings.add(smoothSetting);
+        settings.add(maxIncreaseSetting);
         settings.add(rangeSetting);
+        settings.add(killAuraOnlySetting);
         settings.add(onlyWhenNeedSetting);
         settings.add(realPositionSetting);
         PacketHoldCoordinator.register("Backtrack", Direction.INBOUND, 80, this);
         MinecraftForge.EVENT_BUS.register(this);
+    }
+
+    @Override
+    public boolean isSettingVisible(Setting setting) {
+        if (setting == smoothSetting) return constant();
+        if (setting == maxIncreaseSetting) {
+            return constant() && smoothSetting.getValue();
+        }
+        return super.isSettingVisible(setting);
+    }
+
+    private boolean constant() {
+        return MODE_CONSTANT.equals(modeSetting.getValue());
     }
 
     @Override
@@ -157,8 +203,8 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
         synchronized (lock) {
             queuedPackets.clear();
             holding = false;
-            draining = false;
             holdStartedAt = 0L;
+            constantDelay = 0L;
         }
     }
 
@@ -167,6 +213,8 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
         discard();
         synchronized (lock) {
             targetId = -1;
+            lastAttackEntityId = -1;
+            lastAttackAt = 0L;
             trueX = 0.0D;
             trueY = 0.0D;
             trueZ = 0.0D;
@@ -176,12 +224,11 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
 
     /**
      * Draws the position the server has for the target, which is the point the held-back
-     * movement packets will eventually move them to. The target's own hitbox is offset from
-     * their delayed client position, so the marker matches their real size and pose.
+     * movement packets will eventually move them to.
      */
     @SubscribeEvent
     public void onRenderWorld(RenderWorldLastEvent event) {
-        if (!isEnabled() || !realPositionSetting.getValue()) {
+        if (!isEnabled()) {
             resetMarker();
             return;
         }
@@ -189,6 +236,11 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
 
         EntityPlayer tracked = target;
         if (tracked == null || !isValidTarget(tracked)) return;
+
+        if (!realPositionSetting.getValue()) {
+            resetMarker();
+            return;
+        }
 
         double realX;
         double realY;
@@ -271,7 +323,7 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
     /**
      * Records the hit so Only when Needed can tell whether the tracked target is still being
      * attacked. Forge fires this on the client from the attack path, after the C02 is queued,
-     * so it covers a manual click, LeftClicker and KillAura alike.
+     * so it covers a manual click, AutoClicker and Aura alike.
      */
     @SubscribeEvent
     public void onAttack(AttackEntityEvent event) {
@@ -313,26 +365,24 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
             return;
         }
 
-        int lockedId;
-        double trackedX;
-        double trackedY;
-        double trackedZ;
-        boolean currentlyHolding;
-        synchronized (lock) {
-            lockedId = targetId;
-            trackedX = trueX;
-            trackedY = trueY;
-            trackedZ = trueZ;
-            currentlyHolding = holding;
-        }
-
         EntityPlayer tracked = target;
-        if (tracked != null && tracked.getEntityId() != lockedId) {
-            tracked = null;
-            target = null;
-        }
 
-        if (onlyWhenNeedSetting.getValue()) {
+        if (killAuraOnlySetting.getValue()) {
+            // Brutality's KillAura Only: the Aura target is the only target this module may
+            // hold, so an idle aura pauses Backtrack instead of lagging a nearby player.
+            EntityPlayer wanted = auraTarget();
+            if (wanted == null) {
+                flush();
+                clearTargetState();
+                return;
+            }
+            if (wanted != tracked) {
+                flush();
+                tracked = wanted;
+                target = tracked;
+                selectTarget(tracked);
+            }
+        } else if (onlyWhenNeedSetting.getValue()) {
             // Only hold a target the player is actually attacking. Without an attack there is
             // no reason to lag their position, so release the queue and stay paused.
             EntityPlayer attacked = findAttackedTarget();
@@ -358,6 +408,17 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
             selectTarget(tracked);
         }
 
+        if (tracked == null || !isValidTarget(tracked)) {
+            flush();
+            clearTargetState();
+            return;
+        }
+
+        double trackedX;
+        double trackedY;
+        double trackedZ;
+        boolean currentlyHolding;
+        int lockedId;
         synchronized (lock) {
             lockedId = targetId;
             trackedX = trueX;
@@ -365,30 +426,46 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
             trackedZ = trueZ;
             currentlyHolding = holding;
         }
-
-        double range = rangeSetting.getValue();
-        double rangeSquared = range * range;
-        // Compare feet positions on both sides. Mixing an entity-box distance with a
-        // feet distance makes a stationary target look farther than its ghost.
-        double trueDistanceSquared = player.getDistanceSq(trackedX, trackedY, trackedZ);
-        double displayedDistanceSquared = player.getDistanceSq(tracked.posX, tracked.posY, tracked.posZ);
-
-        // The real target has moved beyond the activation range. Stop holding and reacquire later.
-        if (trueDistanceSquared > rangeSquared) {
+        if (tracked.getEntityId() != lockedId) {
             flush();
             clearTargetState();
             return;
         }
 
-        // The real position is closer than the ghost. Catching up gives a better hit chance.
+        double range = rangeSetting.getValue();
+        double trueDistanceSquared = player.getDistanceSq(trackedX, trackedY, trackedZ);
+        double displayedDistanceSquared =
+                player.getDistanceSq(tracked.posX, tracked.posY, tracked.posZ);
+
+        // The real target has moved beyond the activation range. Stop holding and reacquire later.
+        if (trueDistanceSquared > range * range) {
+            flush();
+            clearTargetState();
+            return;
+        }
+
+        long delay = effectiveDelay(tracked);
+        if (constant()) {
+            constantTick(delay);
+            return;
+        }
+
+        // Pulse: the real position is closer than the ghost. Catching up gives a better hit
+        // chance, so release the queue instead of keeping a farther position.
         if (trueDistanceSquared < displayedDistanceSquared - DISTANCE_EPSILON) {
             flush();
             return;
         }
 
-        boolean wantHold = !onlyWhenNeedSetting.getValue()
-                || trueDistanceSquared > displayedDistanceSquared + DISTANCE_EPSILON;
+        // Too close to gain anything from a ghost, and the held box may sit behind the
+        // player. Moon releases at this distance so the real hitbox is used.
+        if (range > MIN_HOLD_DISTANCE
+                && trueDistanceSquared <= MIN_HOLD_DISTANCE * MIN_HOLD_DISTANCE) {
+            flush();
+            return;
+        }
 
+        boolean wantHold = trueDistanceSquared > displayedDistanceSquared + DISTANCE_EPSILON;
         if (!wantHold) {
             if (currentlyHolding) flush();
             return;
@@ -406,19 +483,78 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
             startedAt = holdStartedAt;
         }
 
-        long delay = (long) delaySetting.getValue();
-        if (!queueEmpty && startedAt > 0L && System.currentTimeMillis() - startedAt >= delay) {
+        if (!queueEmpty && startedAt > 0L
+                && System.currentTimeMillis() - startedAt >= delay) {
             flush();
         }
     }
 
+    /**
+     * Moon's Constant mode: keep the target selected, let packets queue, and release the ones
+     * that reached the delay. Smooth Increase starts at 0 and adds Max Increase each tick, so
+     * the hold grows from a few milliseconds to the full Delay instead of jumping to it.
+     */
+    private void constantTick(long delay) {
+        synchronized (lock) {
+            if (!holding) {
+                holding = true;
+                holdStartedAt = 0L;
+                constantDelay = smoothSetting.getValue() ? 0L : delay;
+            } else if (smoothSetting.getValue()) {
+                constantDelay = Math.min(delay,
+                        constantDelay + Math.round(maxIncreaseSetting.getValue()));
+            } else {
+                constantDelay = delay;
+            }
+        }
+        releaseOlderThan(Math.max(0L, constantDelay));
+    }
+
+    private void startHolding() {
+        synchronized (lock) {
+            if (!holding) {
+                holding = true;
+                holdStartedAt = 0L;
+                constantDelay = 0L;
+            }
+        }
+    }
+
+    /**
+     * The active delay: the slider, or with Latency the larger of the slider and half the
+     * target's reported ping. Brutality caps the ping part at 400 ms so a bad connection does
+     * not leave the target frozen for seconds.
+     */
+    private long effectiveDelay(EntityPlayer player) {
+        long delay = Math.max(0L, Math.round(delaySetting.getValue()));
+        if (!DELAY_LATENCY.equals(delayModeSetting.getValue()) || player == null
+                || mc.getNetHandler() == null) {
+            return delay;
+        }
+        NetworkPlayerInfo info = mc.getNetHandler().getPlayerInfo(player.getUniqueID());
+        if (info == null) return delay;
+        long halfPing = Math.max(0L, info.getResponseTime() / 2L);
+        return Math.max(delay, Math.min(MAX_LATENCY_DELAY, halfPing));
+    }
+
     private boolean isValidTarget(EntityPlayer player) {
         if (mc.thePlayer == null || mc.theWorld == null) return false;
-        return player != null
-                && player.deathTime <= 0
-                && player.worldObj == mc.theWorld
-                && mc.theWorld.getEntityByID(player.getEntityId()) == player
-                && Targets.canTarget(player);
+        if (player == null || player == mc.thePlayer) return false;
+        if (player.deathTime > 0 || player.isDead || !player.isEntityAlive()) return false;
+        if (player.worldObj != mc.theWorld) return false;
+        if (mc.theWorld.getEntityByID(player.getEntityId()) != player) return false;
+        // The shared Targets rows already drop friends, teammates, bots and invisible players.
+        return Targets.canTarget(player);
+    }
+
+    /** The Aura's current target, when KillAura Only may hold it. */
+    private EntityPlayer auraTarget() {
+        Aura aura = Aura.instance();
+        if (aura == null || !aura.isEnabled()) return null;
+        EntityLivingBase aim = aura.getTarget();
+        if (!(aim instanceof EntityPlayer)) return null;
+        EntityPlayer player = (EntityPlayer) aim;
+        return isValidTarget(player) ? player : null;
     }
 
     /**
@@ -472,7 +608,8 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
         for (EntityPlayer candidate : mc.theWorld.playerEntities) {
             if (!isValidTarget(candidate)) continue;
 
-            double distanceSquared = mc.thePlayer.getDistanceSq(candidate.posX, candidate.posY, candidate.posZ);
+            double distanceSquared =
+                    mc.thePlayer.getDistanceSq(candidate.posX, candidate.posY, candidate.posZ);
             if (distanceSquared <= bestDistanceSquared) {
                 bestDistanceSquared = distanceSquared;
                 best = candidate;
@@ -489,21 +626,12 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
             trueY = player.serverPosY / 32.0D;
             trueZ = player.serverPosZ / 32.0D;
             holding = false;
-            draining = false;
             holdStartedAt = 0L;
+            constantDelay = 0L;
             queuedPackets.clear();
         }
         // A new target is a new marker; it starts where that target's server position is.
         resetMarker();
-    }
-
-    private void startHolding() {
-        synchronized (lock) {
-            if (!holding) {
-                holding = true;
-                holdStartedAt = 0L;
-            }
-        }
     }
 
     /**
@@ -516,48 +644,46 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
         synchronized (lock) {
             if (queuedPackets.isEmpty()) {
                 holding = false;
-                draining = false;
                 holdStartedAt = 0L;
+                constantDelay = 0L;
                 return;
             }
 
-            draining = true;
-            pending = new ArrayList<>(queuedPackets);
-            queuedPackets.clear();
+            pending = new ArrayList<>(queuedPackets.size());
+            while (!queuedPackets.isEmpty()) pending.add(queuedPackets.removeFirst().packet);
             holding = false;
             holdStartedAt = 0L;
+            constantDelay = 0L;
         }
+        applyPackets(pending);
+    }
 
+    /** Releases the packets that have reached the given age and keeps the younger ones. */
+    private void releaseOlderThan(long age) {
+        List<Packet> due = null;
+        synchronized (lock) {
+            long now = System.currentTimeMillis();
+            while (!queuedPackets.isEmpty()) {
+                HeldPacket head = queuedPackets.peekFirst();
+                if (now - head.queuedAt < age) break;
+                queuedPackets.removeFirst();
+                if (due == null) due = new ArrayList<>();
+                due.add(head.packet);
+            }
+        }
+        applyPackets(due);
+    }
+
+    private void applyPackets(List<Packet> packets) {
+        if (packets == null || packets.isEmpty()) return;
         NetHandlerPlayClient netHandler = mc.getNetHandler();
-        if (netHandler == null || mc.theWorld == null || mc.thePlayer == null) {
-            synchronized (lock) {
-                queuedPackets.clear();
-                draining = false;
-            }
-            return;
-        }
+        if (netHandler == null || mc.theWorld == null || mc.thePlayer == null) return;
 
-        while (true) {
-            for (Packet packet : pending) {
-                try {
-                    packet.processPacket(netHandler);
-                } catch (ThreadQuickExitException ignored) {
-                    // A delayed packet can legitimately race an entity/world teardown.
-                }
-            }
-
-            // While packets were processed, the Netty thread may have queued newer target
-            // packets. Drain those too so they cannot overtake the packets just applied.
-            synchronized (lock) {
-                if (queuedPackets.isEmpty()) {
-                    draining = false;
-                    holding = false;
-                    holdStartedAt = 0L;
-                    return;
-                }
-
-                pending = new ArrayList<>(queuedPackets);
-                queuedPackets.clear();
+        for (Packet packet : packets) {
+            try {
+                packet.processPacket(netHandler);
+            } catch (ThreadQuickExitException ignored) {
+                // A delayed packet can legitimately race an entity/world teardown.
             }
         }
     }
@@ -566,8 +692,8 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
         synchronized (lock) {
             queuedPackets.clear();
             holding = false;
-            draining = false;
             holdStartedAt = 0L;
+            constantDelay = 0L;
         }
     }
 
@@ -579,8 +705,8 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
             lastAttackAt = 0L;
             queuedPackets.clear();
             holding = false;
-            draining = false;
             holdStartedAt = 0L;
+            constantDelay = 0L;
             trueX = 0.0D;
             trueY = 0.0D;
             trueZ = 0.0D;
@@ -596,8 +722,8 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
         synchronized (lock) {
             queuedPackets.clear();
             holding = false;
-            draining = false;
             holdStartedAt = 0L;
+            constantDelay = 0L;
             targetId = -1;
         }
     }
@@ -612,8 +738,8 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
             lastAttackAt = 0L;
             queuedPackets.clear();
             holding = false;
-            draining = false;
             holdStartedAt = 0L;
+            constantDelay = 0L;
             trueX = 0.0D;
             trueY = 0.0D;
             trueZ = 0.0D;
@@ -681,9 +807,9 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
 
         synchronized (lock) {
             if (id != targetId) return false;
-            if (!holding && !draining) return false;
+            if (!holding) return false;
             if (queuedPackets.isEmpty()) holdStartedAt = System.currentTimeMillis();
-            queuedPackets.add(packet);
+            queuedPackets.addLast(new HeldPacket(packet, System.currentTimeMillis()));
             return true;
         }
     }
@@ -700,9 +826,9 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
     private boolean queueTeleport(S18PacketEntityTeleport packet) {
         synchronized (lock) {
             if (packet.getEntityId() != targetId) return false;
-            if (!holding && !draining) return false;
+            if (!holding) return false;
             if (queuedPackets.isEmpty()) holdStartedAt = System.currentTimeMillis();
-            queuedPackets.add(packet);
+            queuedPackets.addLast(new HeldPacket(packet, System.currentTimeMillis()));
             return true;
         }
     }
@@ -715,8 +841,8 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
                 if (id == targetId) {
                     queuedPackets.clear();
                     holding = false;
-                    draining = false;
                     holdStartedAt = 0L;
+                    constantDelay = 0L;
                     targetId = -1;
                     return;
                 }
@@ -724,4 +850,14 @@ public class Backtrack extends Module implements PacketHoldCoordinator.Holder {
         }
     }
 
+    private static final class HeldPacket {
+
+        private final Packet packet;
+        private final long queuedAt;
+
+        private HeldPacket(Packet packet, long queuedAt) {
+            this.packet = packet;
+            this.queuedAt = queuedAt;
+        }
+    }
 }

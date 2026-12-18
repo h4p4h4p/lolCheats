@@ -31,7 +31,8 @@ import java.util.Locale;
  * <p>Vanilla name tags are cancelled for other players while this module is on, so only one
  * tag is visible. The custom tag is anchored above the head in world space, so it follows the
  * player instead of sticking to the screen. It uses the player's display name and team colour,
- * can scale with distance, and shows health as a bar with an optional HP or hearts value.
+ * and it keeps one world size like a vanilla tag, so it shrinks with distance. Health is a bar
+ * with an optional HP or hearts value.
  * Armor and the held item can sit above the tag, and the background opacity is configurable.
  * Friends are named in green.</p>
  */
@@ -49,7 +50,8 @@ public class Nametags extends Module {
     private static final float ITEM_SIZE = 16.0F;
 
     private final SliderSetting scaleSetting = new SliderSetting("Scale", 1.0, 0.5, 2.0, 0.05);
-    private final BooleanSetting autoScaleSetting = new BooleanSetting("Auto Scale", true);
+    private final BooleanSetting autoScaleSetting =
+            new BooleanSetting("Distance Scale", "Auto Scale", true);
     private final SliderSetting rangeSetting = new SliderSetting("Range", 64, 16, 256, 1);
     private final BooleanSetting healthSetting = new BooleanSetting("Health", true);
     private final ModeSetting healthTextSetting = new ModeSetting("Health Text",
@@ -70,7 +72,7 @@ public class Nametags extends Module {
     private float renderPartialTicks = 1.0F;
 
     public Nametags() {
-        super("Nametags", Category.RENDER);
+        super("Nametags", Category.VISUALS);
         // The opacity row only exists while the background is on, so the ClickGUI has to
         // rebuild its rows when the toggle changes.
         backgroundSetting.setLayoutAffecting(true);
@@ -184,9 +186,12 @@ public class Nametags extends Module {
         String absorptionValue = showHealthText && absorption > 0.0F
                 ? "+" + oneDecimal(hearts ? absorption / 2.0F : absorption) : null;
 
-        // Tags keep a readable size up close and shrink slightly instead of covering the screen.
+        // A vanilla nametag has one world size, so it shrinks on screen as the player walks
+        // away. Scale is the size at eight blocks; Distance Scale off keeps that size at every
+        // distance. The clamps stop a tag next to the camera filling the screen and a far tag
+        // becoming a single unreadable pixel.
         float distanceScale = autoScaleSetting.getValue()
-                ? (float) Math.max(0.7D, Math.min(1.2D, 1.35D - distanceValue / 96.0D))
+                ? (float) Math.max(0.15D, Math.min(2.5D, 8.0D / Math.max(1.0D, distanceValue)))
                 : 1.0F;
         float scale = (float) scaleSetting.getValue() * distanceScale;
 

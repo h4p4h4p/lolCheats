@@ -6,7 +6,7 @@ public enum Category {
     EXPLOITS("Exploits"),
     MOVEMENT("Movement"),
     PLAYER("Player"),
-    RENDER("Render"),
+    VISUALS("Visuals"),
     FRIENDS("Friends"),
     CONFIGURATIONS("Configurations");
 

@@ -43,6 +43,8 @@ public class RotationUtil {
     public static final String SMOOTHING_ORGANIC = "Organic";
     /** LiquidBounce's Acceleration model, selected as its own smoothing mode. */
     public static final String SMOOTHING_ACCELERATION = "Acceleration";
+    /** ABCurves' curved path, path smoothing and mouse-count release, in a small model. */
+    public static final String SMOOTHING_CURVES = "Curves";
 
     /**
      * Degrees a speed setting allows in one tick, the unit the game itself moves in. 180 is a

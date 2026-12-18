@@ -21,7 +21,9 @@ import java.util.Random;
  * quantises every step to the mouse grid, so each delta the server sees is one the current
  * sensitivity can produce. Organic and Acceleration are exceptions: Organic uses its
  * own hand model, and Acceleration shares Scaffold's continuous velocity model because momentum
- * is the effect it is there to produce.</p>
+ * is the effect it is there to produce. Curves follows a cubic path smoothed by a triangular
+ * path filter and releases whole mouse counts through a hysteretic accumulator, following
+ * ABCurves' motion recipe.</p>
  */
 public final class RotationSmoother {
 
@@ -43,6 +45,10 @@ public final class RotationSmoother {
     private double accelerationPitchLow = 20.0D;
     private double accelerationPitchHigh = 25.0D;
     private boolean accelerationActive;
+
+    /** ABCurves-style curved path, kept while Curves is selected. */
+    private CurveRotation curves;
+    private boolean curvesActive;
 
     private float yaw;
     private float pitch;
@@ -112,6 +118,8 @@ public final class RotationSmoother {
         pitchSign = 0;
         acceleration = null;
         accelerationActive = false;
+        curves = null;
+        curvesActive = false;
     }
 
     /**
@@ -130,6 +138,20 @@ public final class RotationSmoother {
         double step = RotationUtil.mouseStep();
         targetYaw = MathHelper.wrapAngleTo180_float(targetYaw);
         targetPitch = MathHelper.clamp_float(targetPitch, -90.0F, 90.0F);
+
+        if (!RotationUtil.SMOOTHING_CURVES.equals(smoothing)) {
+            curvesActive = false;
+        } else {
+            if (!curvesActive || curves == null) {
+                curvesActive = true;
+                curves = new CurveRotation();
+                curves.reset(yaw, pitch);
+            }
+            curves.tick(targetYaw, targetPitch, yawStep, pitchStep, 1.0D);
+            yaw = RotationUtil.continueYaw((float) curves.yaw(), yaw);
+            pitch = MathHelper.clamp_float((float) curves.pitch(), -90.0F, 90.0F);
+            return;
+        }
 
         if (!RotationUtil.SMOOTHING_ACCELERATION.equals(smoothing)) {
             accelerationActive = false;

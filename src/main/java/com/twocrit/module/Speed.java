@@ -26,6 +26,7 @@ import net.minecraft.block.BlockStairs;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
 import net.minecraft.network.Packet;
+import net.minecraft.network.play.client.C03PacketPlayer;
 import net.minecraft.network.play.server.S08PacketPlayerPosLook;
 import net.minecraft.network.play.server.S12PacketEntityVelocity;
 import net.minecraft.util.BlockPos;
@@ -47,6 +48,7 @@ public class Speed extends Module {
     public static final String MODE_VERUS = "Verus";
     public static final String MODE_INTAVE = "Intave";
     public static final String MODE_WATCHDOG_YPORT = "Watchdog YPort";
+    public static final String MODE_NCP_HCLIP = "NCP hClip";
 
     // Rise's NCP Y-port Hop: the motion Y its fifth air tick snaps to, and how close the
     // carried motion has to be before the snap applies.
@@ -67,11 +69,17 @@ public class Speed extends Module {
     // Its damage boost reads the server's knockback; this is the fall limit it accepts.
     private static final float NCP_DAMAGE_FALL_LIMIT = 2.5F;
 
+    // Moon Client's NCP hClip constants, from its kh speed mode.
+    private static final double NCP_HCLIP_DECAY = 158.0D;
+    private static final double NCP_HCLIP_CLIP_NO_SPEED = 0.4D;
+    private static final double NCP_HCLIP_CLIP_SPEED = 0.45D;
+
     // New modes are appended: ModeSetting stores the selected index, so inserting one before
     // an existing mode would change the mode an old config loads.
     private final ModeSetting modeSetting = new ModeSetting("Mode",
             new String[]{MODE_VANILLA, MODE_LEGIT_HOP, MODE_NCP, MODE_45_STRAFE, MODE_VULCAN,
-                    MODE_WATCHDOG, MODE_VERUS, MODE_INTAVE, MODE_WATCHDOG_YPORT}, 0);
+                    MODE_WATCHDOG, MODE_VERUS, MODE_INTAVE, MODE_WATCHDOG_YPORT,
+                    MODE_NCP_HCLIP}, 0);
     private final SliderSetting speedSetting = new SliderSetting("Speed Multiplier", "Speed", 1.2, 0.5, 5.0, 0.05);
     private final BooleanSetting autoJumpSetting = new BooleanSetting("Auto Jump", true);
     private final BooleanSetting hypixelLowHopSetting =
@@ -99,6 +107,10 @@ public class Speed extends Module {
     private final BooleanSetting ncpFastSetting = new BooleanSetting("Fast", false);
     private final BooleanSetting ncpDamageBoostSetting = new BooleanSetting("Damage Boost", false);
     private final SliderSetting ncpJumpTicksSetting = new SliderSetting("Jump Ticks", 10, 8, 11, 1);
+    private final BooleanSetting ncpHclipLowerJumpSetting =
+            new BooleanSetting("Lower Jump Motion", "NCP hClip Lower Jump Motion", false);
+    private final BooleanSetting ncpHclipFastFallSetting =
+            new BooleanSetting("Fast Fall", "NCP hClip Fast Fall", false);
 
     private final Minecraft mc = Minecraft.getMinecraft();
     private static Speed instance;
@@ -112,6 +124,14 @@ public class Speed extends Module {
     private double ncpSpeed;
     private int ncpWaitTicks;
     private int ncpJumpTicks = 10;
+    private boolean ncpHclipWasOnGround;
+    private boolean ncpHclipAnchored;
+    private boolean ncpHclipStartGround;
+    private double ncpHclipMoveSpeed;
+    private double ncpHclipAnchorX;
+    private double ncpHclipAnchorY;
+    private double ncpHclipAnchorZ;
+    private float ncpHclipEntryFall;
     private boolean ncpDamaged;
     private boolean ncpJumped;
     private boolean ncpJumpRequested;
@@ -137,6 +157,8 @@ public class Speed extends Module {
         settings.add(ncpFastSetting);
         settings.add(ncpDamageBoostSetting);
         settings.add(ncpJumpTicksSetting);
+        settings.add(ncpHclipLowerJumpSetting);
+        settings.add(ncpHclipFastFallSetting);
         MinecraftForge.EVENT_BUS.register(this);
         PacketBus.subscribe("Speed", PacketBus.Direction.INBOUND, 100, this::onNcpPacket);
     }
@@ -145,10 +167,10 @@ public class Speed extends Module {
     public boolean isSettingVisible(Setting setting) {
         if (setting == speedSetting) {
             return !vanilla() && !fortyFiveStrafe() && !legitHop() && !ncp()
-                    && !watchdog() && !watchdogYPort() && !verus() && !intave();
+                    && !ncpHclip() && !watchdog() && !watchdogYPort() && !verus() && !intave();
         }
         if (setting == autoJumpSetting) {
-            return !vanilla() && !legitHop() && !ncp();
+            return !vanilla() && !legitHop() && !ncp() && !ncpHclip();
         }
         if (setting == hypixelLowHopSetting || setting == hypixelSpeedSetting) {
             return watchdog() || watchdogYPort();
@@ -162,6 +184,9 @@ public class Speed extends Module {
         if (setting == ncpFastSetting || setting == ncpDamageBoostSetting
                 || setting == ncpJumpTicksSetting) {
             return ncp();
+        }
+        if (setting == ncpHclipLowerJumpSetting || setting == ncpHclipFastFallSetting) {
+            return ncpHclip();
         }
         return super.isSettingVisible(setting);
     }
@@ -180,6 +205,10 @@ public class Speed extends Module {
 
     private boolean ncp() {
         return MODE_NCP.equals(mode());
+    }
+
+    private boolean ncpHclip() {
+        return MODE_NCP_HCLIP.equals(mode());
     }
 
     private boolean fortyFiveStrafe() {
@@ -241,8 +270,12 @@ public class Speed extends Module {
         if (!ncp()) {
             resetNcp();
         }
+        if (!ncpHclip()) {
+            resetNcpHclip();
+        }
         if (player.capabilities.isFlying || player.isInWater() || player.isInLava()) {
             resetNcp();
+            resetNcpHclip();
             return;
         }
 
@@ -250,6 +283,7 @@ public class Speed extends Module {
         // when the tick comes back, so a stale hop speed cannot carry over.
         if (!MotionArbiter.owns("Speed")) {
             resetNcp();
+            resetNcpHclip();
             return;
         }
 
@@ -288,6 +322,11 @@ public class Speed extends Module {
 
         if (ncp()) {
             tickNcp((EntityPlayerSP) player);
+            return;
+        }
+
+        if (ncpHclip()) {
+            beginNcpHclip((EntityPlayerSP) player);
             return;
         }
 
@@ -516,7 +555,7 @@ public class Speed extends Module {
      * the camera's own yaw again as soon as the player lands. The walk itself is untouched:
      * only the rotation in the movement packet is offset, so the server reads a diagonal
      * under a straight-line walk, which is the allowance the mode spends. It is a silent aim
-     * like KillAura's, so the view never turns; landing is the snap back.
+     * like Aura's, so the view never turns; landing is the snap back.
      */
     private void tick45Strafe(EntityPlayerSP player) {
         if (mc.currentScreen != null) return;
@@ -583,6 +622,159 @@ public class Speed extends Module {
         if (ncpJumped) return;
         if (ncpJumpTicks == 11) ncpLowHopPinned = true;
         applyNcpLowHop(player);
+    }
+
+    // ---- NCP hClip: Moon Client's kh speed mode ---------------------------
+
+    /**
+     * Moon's NCP hClip. On the ground it moves the player 0.4 (0.45 with Speed) forward
+     * through the free space, sends the resulting position, jumps, and starts at its
+     * ground speed. In the air it keeps the first speed, then loses a 158th of it each tick
+     * down to NoCheatPlus's base. It has no auto-jump setting: the ground branch always
+     * jumps. Lower Jump Motion and Fast Fall are the two switches Moon shares with NCP.
+     */
+    private void beginNcpHclip(EntityPlayerSP player) {
+        ncpHclipAnchored = false;
+        if (player.isDead || player.getHealth() <= 0.0F) {
+            uninstallNcpInput();
+            return;
+        }
+        if (!ncpMoving()) {
+            ncpHclipMoveSpeed = 0.0D;
+            player.motionX = 0.0D;
+            player.motionZ = 0.0D;
+            uninstallNcpInput();
+            return;
+        }
+        installHclipInput();
+
+        ncpHclipAnchorX = player.posX;
+        ncpHclipAnchorY = player.posY;
+        ncpHclipAnchorZ = player.posZ;
+        ncpHclipStartGround = player.onGround;
+        ncpHclipEntryFall = player.fallDistance;
+        // Let vanilla run gravity into motionY, but discard its horizontal travel and put the
+        // body back at the anchor at END. That is the same place Moon's move event writes.
+        player.motionX = 0.0D;
+        player.motionZ = 0.0D;
+        ncpHclipAnchored = true;
+    }
+
+    /**
+     * hClip runs at END, after vanilla has applied gravity and before the C03 is built. This
+     * lets it write the movement delta directly, like Moon's move event, so ground friction
+     * does not eat the configured clip and hop speed.
+     */
+    @SubscribeEvent
+    public void onPlayerTickEnd(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
+        if (event.player == null || event.player != mc.thePlayer) return;
+        if (!ncpHclipAnchored) return;
+        ncpHclipAnchored = false;
+
+        EntityPlayerSP player = mc.thePlayer;
+        if (player == null) {
+            uninstallNcpInput();
+            return;
+        }
+        if (!isEnabled() || !ncpHclip()) return;
+
+        double vertical = player.motionY;
+        player.setPosition(ncpHclipAnchorX, ncpHclipAnchorY, ncpHclipAnchorZ);
+        player.fallDistance = ncpHclipEntryFall;
+        player.motionX = 0.0D;
+        player.motionY = vertical;
+        player.motionZ = 0.0D;
+        player.onGround = ncpHclipStartGround;
+        applyNcpHclip(player, ncpHclipStartGround);
+        player.moveEntity(player.motionX, player.motionY, player.motionZ);
+    }
+
+    private void applyNcpHclip(EntityPlayerSP player, boolean grounded) {
+        boolean speedPotion = player.isPotionActive(Potion.moveSpeed);
+
+        if (grounded) {
+            clipNcpHclip(player,
+                    speedPotion ? NCP_HCLIP_CLIP_SPEED : NCP_HCLIP_CLIP_NO_SPEED);
+
+            double jump = ncpHclipLowerJumpSetting.getValue() && !jumpKeyDown()
+                    ? 0.4D : 0.42D;
+            if (player.isPotionActive(Potion.jump)) {
+                jump += (player.getActivePotionEffect(Potion.jump).getAmplifier() + 1)
+                        * 0.101D;
+            }
+            player.motionY = jump;
+
+            ncpHclipMoveSpeed = (speedPotion ? 0.4D : 0.3D)
+                    * (speedPotion ? 2.08D : 2.14D);
+            ncpHclipWasOnGround = true;
+        } else {
+            if (ncpHclipWasOnGround) {
+                ncpHclipMoveSpeed = speedPotion ? 0.55D : 0.4D;
+                ncpHclipWasOnGround = false;
+            }
+            ncpHclipMoveSpeed = Math.max(
+                    ncpHclipMoveSpeed - ncpHclipMoveSpeed / NCP_HCLIP_DECAY,
+                    ncpHclipBaseSpeed(player));
+            if (ncpHclipFastFallSetting.getValue() && !jumpKeyDown()
+                    && player.motionY < 0.1D && player.motionY > -0.25D
+                    && player.fallDistance < 0.1F) {
+                player.motionY -= 0.055D;
+            }
+        }
+
+        ncpHclipStrafe(player, ncpHclipMoveSpeed);
+    }
+
+    /**
+     * Moon's p(): move forward only when the target box is free. It sends the position even
+     * when the move is blocked, because the packet is outside that helper in Moon's handler.
+     */
+    private void clipNcpHclip(EntityPlayerSP player, double distance) {
+        if (!player.isCollidedHorizontally) {
+            double angle = ncpHclipAngle(player);
+            double dx = -Math.sin(angle) * distance;
+            double dz = Math.cos(angle) * distance;
+            AxisAlignedBB target = player.getEntityBoundingBox().offset(dx, 0.0D, dz);
+            if (player.worldObj.getCollidingBoundingBoxes(player, target).isEmpty()) {
+                player.setPosition(player.posX + dx, player.posY, player.posZ + dz);
+            }
+        }
+        if (mc.getNetHandler() != null) {
+            mc.getNetHandler().addToSendQueue(new C03PacketPlayer.C04PacketPlayerPosition(
+                    player.posX, player.posY, player.posZ, player.onGround));
+        }
+    }
+
+    private double ncpHclipBaseSpeed(EntityPlayer player) {
+        double base = NCP_BASE_SPEED;
+        PotionEffect effect = player.getActivePotionEffect(Potion.moveSpeed);
+        if (effect != null) {
+            base *= 1.0D + NCP_BASE_POTION_STEP * effect.getAmplifier();
+        }
+        return base;
+    }
+
+    /** Moon's adi.Fd(): the input direction as radians, with the player's view yaw. */
+    private float ncpHclipAngle(EntityPlayerSP player) {
+        float forward = ncpForward();
+        float strafe = ncpStrafeInput();
+        float yaw = player.rotationYaw;
+        float offset = forward < 0.0F ? -45.0F : forward == 0.0F ? 90.0F : 45.0F;
+        if (forward < 0.0F) yaw += 180.0F;
+        if (strafe < 0.0F) yaw += offset;
+        if (strafe > 0.0F) yaw -= offset;
+        return (float) Math.toRadians(yaw);
+    }
+
+    private void ncpHclipStrafe(EntityPlayerSP player, double speed) {
+        double angle = ncpHclipAngle(player);
+        player.motionX = -Math.sin(angle) * speed;
+        player.motionZ = Math.cos(angle) * speed;
+    }
+
+    private boolean jumpKeyDown() {
+        return mc.gameSettings.keyBindJump.isKeyDown();
     }
 
     /** Its patched EntityPlayer fields, rebuilt from the position delta vanilla already keeps. */
@@ -750,6 +942,11 @@ public class Speed extends Module {
         MovementInputStack.install("Speed", MovementInputStack.PRIORITY_SPEED, NcpInput::new);
     }
 
+    /** hClip writes its own jump; vanilla must not add a sprint jump on top. */
+    private void installHclipInput() {
+        MovementInputStack.install("Speed", MovementInputStack.PRIORITY_SPEED, HclipInput::new);
+    }
+
     private void uninstallNcpInput() {
         MovementInputStack.uninstall("Speed");
     }
@@ -761,7 +958,7 @@ public class Speed extends Module {
         // The zeroed layer left EntityPlayerSP's own fields at zero for this tick. Put the
         // real keys back so modules reading them at the next tick's start see the movement.
         EntityPlayerSP player = mc.thePlayer;
-        if (player != null && isEnabled() && ncp()) {
+        if (player != null && isEnabled() && (ncp() || ncpHclip())) {
             player.moveForward = ncpForward();
             player.moveStrafing = ncpStrafeInput();
         }
@@ -781,6 +978,24 @@ public class Speed extends Module {
             this.moveForward = 0.0F;
             this.moveStrafe = 0.0F;
             this.jump = delegate.jump;
+            this.sneak = delegate.sneak;
+        }
+    }
+
+    private static final class HclipInput extends MovementInput {
+
+        private final MovementInput delegate;
+
+        private HclipInput(MovementInput delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public void updatePlayerMoveState() {
+            delegate.updatePlayerMoveState();
+            this.moveForward = 0.0F;
+            this.moveStrafe = 0.0F;
+            this.jump = false;
             this.sneak = delegate.sneak;
         }
     }
@@ -827,13 +1042,20 @@ public class Speed extends Module {
         ncpPendingSpeed = null;
     }
 
+    private void resetNcpHclip() {
+        ncpHclipWasOnGround = false;
+        ncpHclipAnchored = false;
+        ncpHclipStartGround = false;
+        ncpHclipMoveSpeed = 0.0D;
+    }
+
     /**
      * Its damage boost: a knockback while already airborne is turned into the hop's next
      * speed instead of being applied as velocity. Its 11-tick fall simulation is not ported,
      * so only the conditions it can check up front are used here.
      *
-     * <p>This is a PacketBus listener at priority 100, above Velocity's 0, so the
-     * boost sees and cancels the server's knockback before Velocity scales it.</p>
+     * <p>This is a PacketBus listener at priority 100, above AntiKnockback's 0, so the
+     * boost sees and cancels the server's knockback before AntiKnockback scales it.</p>
      */
     private void onNcpPacket(PacketBus.Event event) {
         if (!isEnabled() || !ncp()) return;
@@ -867,6 +1089,7 @@ public class Speed extends Module {
         if (verus()) return MODE_VERUS;
         if (intave()) return MODE_INTAVE;
         if (ncp()) return MODE_NCP;
+        if (ncpHclip()) return MODE_NCP_HCLIP;
         if (fortyFiveStrafe()) return MODE_45_STRAFE;
         if (legitHop()) return MODE_LEGIT_HOP;
         if (vulcan()) return MODE_VULCAN;
@@ -880,11 +1103,13 @@ public class Speed extends Module {
         speedAirTicks = 0;
         intaveAirTicks = 0;
         resetNcp();
+        resetNcpHclip();
     }
 
     @Override
     public void onDisable() {
         resetNcp();
+        resetNcpHclip();
         speedAirTicks = 0;
         intaveAirTicks = 0;
         uninstallNcpInput();

@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Chooses which clicks the clickers and KillAura are allowed to spend.
+ * Chooses which clicks the clickers and Aura are allowed to spend.
  *
  * <p>Burst puts a short pause on a target after it has been hit, so repeated clicks do not
  * all go out at the aura's full CPS. Allow Second Hit lets one extra click through per

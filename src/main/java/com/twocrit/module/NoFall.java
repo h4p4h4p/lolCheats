@@ -6,6 +6,7 @@ import com.twocrit.settings.Setting;
 import com.twocrit.settings.SliderSetting;
 import com.twocrit.util.FallDistanceTracker;
 import com.twocrit.util.MovementBurst;
+import com.twocrit.util.MovementInputStack;
 import com.twocrit.util.PacketBus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
@@ -20,10 +21,10 @@ import net.minecraft.network.play.client.C03PacketPlayer;
 import net.minecraft.util.AxisAlignedBB;
 import net.minecraft.util.BlockPos;
 import net.minecraft.util.ChatComponentText;
-import net.minecraft.util.EnumFacing;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.Vec3;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 
@@ -33,19 +34,23 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * LiquidBounce 0.43.0 NoFall, using the 1.8.9 movement packet.
  *
- * <p>The server accumulates fall distance from C03 movement packets and clears it when any of
- * them reports ground. Every mode therefore shapes that packet differently. SpoofGround and the
- * anticheat modes rewrite the flag on the movement packet vanilla already sends. Packet sends a
- * separate status packet. PacketJump sends a position packet just before landing. NoGround and
- * Watchdog alter the flag on a landing packet. MLG and Mount try to place water or mount a
- * rideable entity.</p>
+ * <p>1.8.9 applies fall damage before it clears fall distance on a packet that reports ground.
+ * A ground spoof must therefore arrive while the server still holds less than three blocks of
+ * fall, and it must carry the current position: the server ignores that packet's downward move.
+ * The spoof decision is taken at the end of the player tick, after movement and before vanilla
+ * builds its movement packet, and starts two blocks into a fall. SpoofGround and the anticheat
+ * modes rewrite the ground flag on the movement packet vanilla already sends. Packet and
+ * Watchdog Packet send a ground position packet before the vanilla packet, so the vanilla
+ * packet has no distance left to add. Packet Jump sends that ground packet and a small upward
+ * position packet before landing. NoGround keeps the flag false. Watchdog and BlocksMC also
+ * alter the landing packet. MLG and Mount try to place water or mount a rideable entity.</p>
  *
  * <p>Fall distance is read from {@link FallDistanceTracker} rather than Entity.fallDistance:
  * 1.8.9 has no safe-fall-distance attribute, and the entity field is reset by other modules
  * and by the module's own landing spoof. The tracker also supplies the 1.8.9 equivalent of
- * that attribute for the Smart threshold. SpoofLanding does not work on 1.8 servers and is
- * disabled with LB's notice; the Grim 1.9 mode and the elytra/mace Not conditions do not
- * exist on 1.8.9 and are omitted.</p>
+ * that attribute for the Smart threshold; ground spoofs cap the trigger below three blocks.
+ * SpoofLanding does not work on 1.8 servers and is disabled with LB's notice; the Grim 1.9
+ * mode and the elytra/mace Not conditions do not exist on 1.8.9 and are omitted.</p>
  */
 public class NoFall extends Module {
 
@@ -59,7 +64,8 @@ public class NoFall extends Module {
     public static final String MOUNT = "Mount";
     public static final String OLD_VULCAN = "Old Vulcan";
     public static final String VULCAN = "Vulcan";
-    public static final String VERUS = "Verus";
+    /** Verus' old ground spoof. New Verus prediction checks reject it. */
+    public static final String OLD_VERUS = "OldVerus";
     public static final String FORCE_JUMP = "Force Jump";
     public static final String CANCEL = "Cancel";
     public static final String BLINK = "Blink";
@@ -68,16 +74,18 @@ public class NoFall extends Module {
     public static final String BLOCKS_MC = "BlocksMC";
     public static final String FALL_DISTANCE_SMART = "Smart";
     public static final String FALL_DISTANCE_CONSTANT = "Constant";
+    /** 1.8.9 damages a fall above three blocks; spoof ground at two to leave a margin. */
+    private static final double SPOOF_GROUND_LIMIT = 2.0D;
 
     private final ModeSetting modeSetting = new ModeSetting("Mode", new String[]{
             SPOOF_GROUND, SPOOF_LANDING, NO_GROUND, PACKET, PACKET_JUMP, MLG, MOUNT,
-            OLD_VULCAN, VULCAN, VERUS, FORCE_JUMP, CANCEL, BLINK, WATCHDOG_PACKET,
+            OLD_VULCAN, VULCAN, OLD_VERUS, FORCE_JUMP, CANCEL, BLINK, WATCHDOG_PACKET,
             WATCHDOG, BLOCKS_MC
     }, 0);
     private final ModeSetting fallDistanceModeSetting = new ModeSetting("Fall Distance Mode",
             "FallDistanceMode", new String[]{FALL_DISTANCE_SMART, FALL_DISTANCE_CONSTANT}, 0);
     private final SliderSetting fallDistanceSetting = new SliderSetting("Fall Distance",
-            "FallDistance", 3.0D, 0.0D, 10.0D, 0.5D);
+            "FallDistance", 2.0D, 0.0D, 2.0D, 0.5D);
     private final BooleanSetting resetFallDistanceSetting =
             new BooleanSetting("Reset Fall Distance", "ResetFallDistance", true);
     private final SliderSetting mlgMinFallDistanceSetting =
@@ -89,16 +97,17 @@ public class NoFall extends Module {
 
     private final Minecraft mc = Minecraft.getMinecraft();
 
-    /** Client-thread snapshots; the outbound listener only reads these. */
+    /** Client-thread state; the outbound listener only reads the volatile fields. */
+    private volatile boolean active;
+    private volatile String activeMode = SPOOF_GROUND;
     private volatile boolean spoofGroundNow;
-    private volatile boolean oldVulcanNow;
-    private volatile boolean vulcanNow;
-    private volatile boolean verusNow;
     private volatile double watchdogY;
     private volatile double snapX;
     private volatile double snapZ;
+    private boolean oldVulcanNow;
+    private boolean vulcanNow;
+    private boolean oldVerusNow;
 
-    private final AtomicBoolean packetJumpFalling = new AtomicBoolean();
     private final AtomicBoolean watchdogJump = new AtomicBoolean();
     private final AtomicBoolean blocksMcClip = new AtomicBoolean();
 
@@ -144,7 +153,8 @@ public class NoFall extends Module {
         EntityPlayerSP player = mc.thePlayer;
         if (player == null || mc.theWorld == null) return;
 
-        String mode = mode();
+        activeMode = mode();
+        String mode = activeMode;
         if (SPOOF_LANDING.equals(mode)) {
             disableUnsupported(player, "SpoofLanding does not work on 1.8 servers");
             return;
@@ -152,31 +162,9 @@ public class NoFall extends Module {
 
         updateSharedState(player);
 
-        if (NO_GROUND.equals(mode)) {
-            return;
-        }
-        if (PACKET.equals(mode)) {
-            if (shouldSpoof(player)) {
-                sendGround();
-                if (resetFallDistanceSetting.getValue()) resetFallDistance(player);
-            }
-            return;
-        }
-        if (WATCHDOG_PACKET.equals(mode)) {
-            if (FallDistanceTracker.getDistance() - player.motionY >= 3.3D) {
-                sendGround();
-                resetFallDistance(player);
-            }
-            return;
-        }
-        if (PACKET_JUMP.equals(mode)) {
-            packetJumpFalling.set(FallDistanceTracker.getDistance()
-                    > fallDistanceThreshold(player));
-            if (packetJumpFalling.get() && !player.onGround) {
-                // LB's default Landing timing waits for the landing packet; the extra
-                // falling packet here is the Falling form and must not clear the flag.
-                sendPosition(player.posX, player.posY + 1.0E-9D, player.posZ, false);
-            }
+        if (NO_GROUND.equals(mode) || PACKET.equals(mode)
+                || WATCHDOG_PACKET.equals(mode) || PACKET_JUMP.equals(mode)) {
+            // These modes send or rewrite their ground packet at the end of the player tick.
             return;
         }
         if (WATCHDOG.equals(mode)) {
@@ -187,7 +175,7 @@ public class NoFall extends Module {
             if (player.motionY < -0.7D) blocksMcClip.set(true);
             return;
         }
-        if (OLD_VULCAN.equals(mode) || VULCAN.equals(mode) || VERUS.equals(mode)
+        if (OLD_VULCAN.equals(mode) || VULCAN.equals(mode) || OLD_VERUS.equals(mode)
                 || CANCEL.equals(mode) || BLINK.equals(mode)) {
             return;
         }
@@ -207,32 +195,65 @@ public class NoFall extends Module {
     }
 
     /**
+     * Runs after movement and after FallDistanceTracker has counted this tick's fall, but before
+     * EntityPlayerSP builds the movement packet. The ground spoof therefore covers the current
+     * tick's drop and arrives while the server still holds less than three blocks of fall.
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void onPlayerTickEnd(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || !isEnabled()) return;
+        EntityPlayerSP player = mc.thePlayer;
+        if (player == null || mc.theWorld == null || event.player != player) return;
+
+        String mode = mode();
+        activeMode = mode;
+        if (SPOOF_LANDING.equals(mode)) return;
+
+        boolean spoof = shouldSpoofGround(player);
+        spoofGroundNow = spoof;
+        if (PACKET.equals(mode) || WATCHDOG_PACKET.equals(mode)) {
+            if (!spoof) return;
+            sendPosition(player.posX, player.getEntityBoundingBox().minY, player.posZ, true);
+            if (WATCHDOG_PACKET.equals(mode) || resetFallDistanceSetting.getValue()) {
+                resetFallDistance(player);
+            }
+            return;
+        }
+        if (PACKET_JUMP.equals(mode)) {
+            if (!spoof) return;
+            double y = player.getEntityBoundingBox().minY;
+            sendPosition(player.posX, y, player.posZ, true);
+            sendPosition(player.posX, y + 1.0E-9D, player.posZ, false);
+            if (resetFallDistanceSetting.getValue()) resetFallDistance(player);
+            return;
+        }
+        if (resetFallDistanceSetting.getValue() && !player.onGround
+                && ((SPOOF_GROUND.equals(mode) && spoof)
+                || (OLD_VULCAN.equals(mode) && oldVulcanNow)
+                || (OLD_VERUS.equals(mode) && oldVerusNow))) {
+            resetFallDistance(player);
+        }
+    }
+
+    /**
      * Captures everything the packet handler needs on the client thread. The handler then only
      * changes packet fields, so it never races the tick by writing motion, fall distance or
      * movement input from Netty's event loop.
      */
     private void updateSharedState(EntityPlayerSP player) {
         String mode = mode();
-        spoofGroundNow = shouldSpoof(player);
         double distance = FallDistanceTracker.getDistance();
         oldVulcanNow = distance > 7.0D;
         vulcanNow = distance >= 2.5D && distance <= 50.0D;
-        verusNow = distance > 3.35D;
+        oldVerusNow = distance > 3.35D;
         watchdogY = player.posY + 0.09D;
         snapX = player.posX;
         snapZ = player.posZ;
 
-        if (resetFallDistanceSetting.getValue() && !player.onGround
-                && ((SPOOF_GROUND.equals(mode) && spoofGroundNow)
-                || (OLD_VULCAN.equals(mode) && oldVulcanNow)
-                || (VERUS.equals(mode) && verusNow))) {
-            resetFallDistance(player);
-        }
-
         if (OLD_VULCAN.equals(mode) && oldVulcanNow && !player.onGround) {
             player.motionY = 0.0D;
         }
-        if (VERUS.equals(mode) && verusNow && !player.onGround) {
+        if (OLD_VERUS.equals(mode) && oldVerusNow && !player.onGround) {
             player.motionY = 0.0D;
         }
         if (VULCAN.equals(mode) && vulcanNow && !player.onGround) {
@@ -240,6 +261,7 @@ public class NoFall extends Module {
             // mode relies on are applied here, on the client thread, before the next move.
             player.motionY = -99.887575D;
             if (player.movementInput != null) player.movementInput.sneak = true;
+            MovementInputStack.forceSneak(true);
         }
     }
 
@@ -251,24 +273,25 @@ public class NoFall extends Module {
         return FallDistanceTracker.getSafeFallDistance(player);
     }
 
-    /** True where the server is already charging fall damage. */
-    private boolean shouldSpoof(EntityPlayerSP player) {
-        if (player.isDead || player.getHealth() <= 0.0F) return false;
+    /** A ground spoof must leave a margin below the three-block damage line. */
+    private double spoofGroundTrigger(EntityPlayerSP player) {
+        return Math.min(SPOOF_GROUND_LIMIT, fallDistanceThreshold(player));
+    }
+
+    /** True when a ground spoof is safe and needed for the server's current fall distance. */
+    private boolean shouldSpoofGround(EntityPlayerSP player) {
+        if (player == null || player.isDead || player.getHealth() <= 0.0F) return false;
+        if (player.isSpectator()) return false;
         if (player.capabilities.isFlying || player.capabilities.disableDamage) return false;
         if (player.onGround || player.isRiding()) return false;
         if (player.isInWater() || player.isInLava() || player.isOnLadder()) return false;
-        return FallDistanceTracker.getDistance() >= fallDistanceThreshold(player);
+        return FallDistanceTracker.getDistance() >= spoofGroundTrigger(player);
     }
 
     /** Resets the tracked fall together with the entity field when a spoof covers it. */
     private void resetFallDistance(EntityPlayerSP player) {
         player.fallDistance = 0.0F;
         FallDistanceTracker.reset();
-    }
-
-    private void sendGround() {
-        if (mc.getNetHandler() == null) return;
-        mc.getNetHandler().addToSendQueue(new C03PacketPlayer(true));
     }
 
     private void sendPosition(double x, double y, double z, boolean ground) {
@@ -363,9 +386,10 @@ public class NoFall extends Module {
 
     @Override
     public void onEnable() {
-        packetJumpFalling.set(false);
         watchdogJump.set(false);
         blocksMcClip.set(false);
+        active = true;
+        activeMode = mode();
         if (mc.thePlayer != null && SPOOF_LANDING.equals(mode())) {
             disableUnsupported(mc.thePlayer, "SpoofLanding does not work on 1.8 servers");
         }
@@ -373,74 +397,56 @@ public class NoFall extends Module {
 
     @Override
     public void onDisable() {
-        packetJumpFalling.set(false);
+        active = false;
+        spoofGroundNow = false;
         watchdogJump.set(false);
         blocksMcClip.set(false);
     }
 
     /** Bus listener: rewrites the movement packet the way each 0.43.0 mode shapes it. */
     private void onOutbound(PacketBus.Event event) {
-        if (MovementBurst.isActive() || !isEnabled()) return;
+        if (!active || MovementBurst.isActive()) return;
         if (!(event.packet() instanceof C03PacketPlayer)) return;
-        EntityPlayerSP player = mc.thePlayer;
-        if (player == null) return;
-        event.replace(rewrite(player, (C03PacketPlayer) event.packet()));
+        event.replace(rewrite((C03PacketPlayer) event.packet()));
     }
 
-    private C03PacketPlayer rewrite(EntityPlayerSP player, C03PacketPlayer packet) {
-        String mode = mode();
+    private C03PacketPlayer rewrite(C03PacketPlayer packet) {
+        String mode = activeMode;
 
         if (NO_GROUND.equals(mode)) {
             return withOnGround(packet, false);
         }
-        if (SPOOF_GROUND.equals(mode)) {
-            if (!packet.isOnGround() && spoofGroundNow) {
-                return withOnGround(packet, true);
-            }
-            return packet;
-        }
-        if (PACKET_JUMP.equals(mode)) {
-            if (packet.isOnGround() && packetJumpFalling.compareAndSet(true, false)) {
-                sendPosition(player.lastTickPosX, player.lastTickPosY + 1.0E-9D,
-                        player.lastTickPosZ, false);
-            }
-            return packet;
-        }
-        if (OLD_VULCAN.equals(mode)) {
-            if (oldVulcanNow && !packet.isOnGround()) {
-                return withOnGround(packet, true);
-            }
-            return packet;
-        }
-        if (VULCAN.equals(mode)) {
-            if (vulcanNow && !packet.isOnGround()) {
-                return withOnGround(packet, true);
-            }
-            return packet;
-        }
-        if (VERUS.equals(mode)) {
-            if (verusNow && !packet.isOnGround()) {
-                return withOnGround(packet, true);
-            }
+        if (PACKET.equals(mode) || WATCHDOG_PACKET.equals(mode)
+                || PACKET_JUMP.equals(mode)) {
+            // These modes send their own ground packet before vanilla's packet; neither packet
+            // needs a rewrite here, and the upward Packet Jump packet must stay off the ground.
             return packet;
         }
         if (WATCHDOG.equals(mode)) {
             if (packet.isOnGround() && watchdogJump.compareAndSet(true, false)) {
                 return withGroundAndY(packet, watchdogY, false);
             }
-            return packet;
+            return spoofGround(packet);
         }
         if (BLOCKS_MC.equals(mode)) {
             if (packet.isOnGround() && blocksMcClip.compareAndSet(true, false)) {
                 return withGroundAndY(packet, packet.getPositionY() - 0.1D, true);
             }
-            return packet;
+            return spoofGround(packet);
         }
-        if (CANCEL.equals(mode) || BLINK.equals(mode)
+        if (SPOOF_GROUND.equals(mode)
+                || OLD_VULCAN.equals(mode) || VULCAN.equals(mode)
+                || OLD_VERUS.equals(mode) || FORCE_JUMP.equals(mode)
+                || CANCEL.equals(mode) || BLINK.equals(mode)
                 || MLG.equals(mode) || MOUNT.equals(mode)) {
-            if (!packet.isOnGround() && spoofGroundNow) {
-                return withOnGround(packet, true);
-            }
+            return spoofGround(packet);
+        }
+        return packet;
+    }
+
+    private C03PacketPlayer spoofGround(C03PacketPlayer packet) {
+        if (!packet.isOnGround() && spoofGroundNow) {
+            return withOnGround(packet, true);
         }
         return packet;
     }

@@ -51,7 +51,7 @@ public abstract class Module {
         this.holdBind = holdBind;
     }
 
-    /** Starred in the ClickGUI; the Favourites filter keeps only these modules. */
+    /** Marked as a favourite in the ClickGUI. */
     public boolean isFavorite() {
         return favorite;
     }

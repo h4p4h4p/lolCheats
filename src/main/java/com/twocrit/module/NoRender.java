@@ -33,7 +33,7 @@ public class NoRender extends Module {
     private final Minecraft mc = Minecraft.getMinecraft();
 
     public NoRender() {
-        super("NoRender", Category.RENDER);
+        super("NoRender", Category.VISUALS);
         portalSetting.setGroup(OVERLAYS_GROUP);
         helmetSetting.setGroup(OVERLAYS_GROUP);
         fireSetting.setGroup(OVERLAYS_GROUP);

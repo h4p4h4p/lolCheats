@@ -11,9 +11,9 @@ public class Theme {
     public static final int PANEL_BG = 0xF0131519;
     /** Title bar and other raised bands. */
     public static final int HEADER_BG = 0xF01E1F23;
-    /** Settings area and the category sidebar. */
+    /** Settings area and panel body. */
     public static final int BODY_BG = 0xF00E1014;
-    /** Search field at rest and while focused. */
+    /** Text field at rest and while focused. */
     public static final int SEARCH_BG = 0xFF0B0D12;
     public static final int SEARCH_BG_FOCUS = 0xFF12151C;
     /** Window and field outline. */

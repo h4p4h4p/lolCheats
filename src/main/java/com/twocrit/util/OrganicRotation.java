@@ -5,7 +5,7 @@ import net.minecraft.util.MathHelper;
 import java.util.Random;
 
 /**
- * OpenAdjust's Organic rotation model, imported as TwoCrit's Organic smoothing.
+ * OpenAdjust's Organic rotation model, imported as lolCheats' Organic smoothing.
  *
  * <p>Each tick turns toward the target no faster than the model's angle speed, weighted by how
  * much of the turn each axis needs. Two sine waves on yaw, at random frequencies and phases,

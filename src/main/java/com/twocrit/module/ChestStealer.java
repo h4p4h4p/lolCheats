@@ -15,6 +15,10 @@ import net.minecraft.block.BlockChest;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.gui.inventory.GuiChest;
+import net.minecraft.enchantment.Enchantment;
+import net.minecraft.enchantment.EnchantmentHelper;
+import net.minecraft.entity.SharedMonsterAttributes;
+import net.minecraft.entity.ai.attributes.AttributeModifier;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.Items;
 import net.minecraft.inventory.Container;
@@ -64,10 +68,11 @@ import java.util.concurrent.ThreadLocalRandom;
  * LiquidBounce 0.43.0 ChestStealer for 1.8.9.
  *
  * <p>One inventory click is sent per tick. SelectionMode decides which chest item is taken first,
- * MoveMode picks shift-clicking, a drag-and-drop sequence, or Full, which shift-clicks every
- * non-blacklisted slot at once. QuickSwaps puts a useful item into an empty hotbar slot, OnFull
- * throws the least useful inventory item when nothing else fits, and ThrowAwayDuplicates drops
- * all but one of each blacklisted item the player is carrying.
+ * MoveMode picks shift-clicking, a drag-and-drop sequence, or Blatant, which shift-clicks
+ * every non-blacklisted slot at once. QuickSwaps puts a useful item into an empty hotbar slot, OnFull
+ * throws the least useful inventory item when nothing else fits, and ThrowAwayDuplicates leaves
+ * a chest stack behind when the player already carries a copy of it. ThrowOutIfBetterItem makes
+ * room for a better chest item by dropping a worse matching piece of gear from the inventory.
  * The Aura group ports LB's automatic nearby-chest interaction; InventoryCleaner constraints
  * and SilentScreen are not part of this port because they depend on 1.21 container APIs.</p>
  */
@@ -80,7 +85,7 @@ public class ChestStealer extends Module {
 
     public static final String MOVE_QUICK = "Quick Move";
     public static final String MOVE_DRAG = "Drag and Drop";
-    public static final String MOVE_FULL = "Full";
+    public static final String MOVE_BLATANT = "Blatant";
 
     public static final String FULL_THROW = "Throw";
     public static final String FULL_NONE = "None";
@@ -100,12 +105,15 @@ public class ChestStealer extends Module {
     private final ModeSetting orderSetting = new ModeSetting("Order", "Index.Order",
             new String[]{"Ascending", "Descending"}, 0);
     private final ModeSetting moveModeSetting = new ModeSetting("Move Mode", "MoveMode",
-            new String[]{MOVE_QUICK, MOVE_DRAG, MOVE_FULL}, 0);
+            new String[]{MOVE_QUICK, MOVE_DRAG, MOVE_BLATANT}, 0);
     private final BooleanSetting quickSwapsSetting =
             new BooleanSetting("Quick Swaps", "QuickSwaps", true);
     private final ModeSetting onFullSetting = new ModeSetting("On Full", "OnFull",
             new String[]{FULL_THROW, FULL_NONE}, 0);
-    /** Blacklisted items are the ones this module leaves behind, so they pile up over time. */
+    /** When the chest has a better matching item, drop a worse inventory item first. */
+    private final BooleanSetting throwOutIfBetterItemSetting =
+            new BooleanSetting("Throw Out If Better Item", "ThrowOutIfBetterItem", false);
+    /** With this on, a chest stack is left in the chest if it would add a second copy. */
     private final BooleanSetting duplicatesSetting =
             new BooleanSetting("Throw Away Duplicates", "ThrowAwayDuplicates", false);
     private final BooleanSetting chestTitleSetting =
@@ -135,6 +143,10 @@ public class ChestStealer extends Module {
     private int auraClickTick;
     private int auraNextActionTick;
     private int auraTargetSinceTick;
+    private int pendingUpgradeSlot = -1;
+    private int pendingUpgradeWindowId = -1;
+    /** Chest stacks the next pass can take, shown as the tag. */
+    private int remainingItems;
 
     public ChestStealer() {
         super("ChestStealer", Category.PLAYER);
@@ -147,6 +159,7 @@ public class ChestStealer extends Module {
         settings.add(moveModeSetting);
         settings.add(quickSwapsSetting);
         settings.add(onFullSetting);
+        settings.add(throwOutIfBetterItemSetting);
         settings.add(duplicatesSetting);
         settings.add(chestTitleSetting);
         settings.add(chestContainerSetting);
@@ -190,6 +203,7 @@ public class ChestStealer extends Module {
         }
 
         if (!(mc.currentScreen instanceof GuiChest)) {
+            clearPendingUpgrade();
             if (mc.currentScreen == null) {
                 tickAura(player);
             } else {
@@ -199,6 +213,7 @@ public class ChestStealer extends Module {
         }
 
         onAuraContainerOpened(player);
+        remainingItems = 0;
         Container container = player.openContainer;
         if (container == null) return;
 
@@ -211,21 +226,43 @@ public class ChestStealer extends Module {
 
         int chestSize = chestSlots(container);
         if (chestSize <= 0) return;
-
-        // Before looting, and before Auto Close can shut an empty chest: duplicates are dropped
-        // one stack per tick, so the run simply continues on the following tick.
-        if (duplicatesSetting.getValue() && throwDuplicate(container, chestSize)) return;
+        if (!throwOutIfBetterItemSetting.getValue()) clearPendingUpgrade();
 
         List<Integer> items = new ArrayList<>();
+        // The upgrade scan looks at every wanted stack, including one the duplicate rule
+        // would skip, so a better copy can still replace a worse carried piece.
+        List<Integer> allItems = new ArrayList<>();
         boolean chestHasItems = false;
+        boolean skipDuplicates = duplicatesSetting.getValue();
+        Map<String, Integer> carried = skipDuplicates ? carriedRoom(container, chestSize) : null;
         for (int i = 0; i < chestSize; i++) {
             ItemStack stack = container.getSlot(i).getStack();
             if (stack == null) continue;
             chestHasItems = true;
-            if (!isBlacklisted(stack)) items.add(i);
+            if (isBlacklisted(stack)) continue;
+            allItems.add(i);
+            // A carried stack with enough room merges the whole stack, so only a stack that
+            // would add a second one counts as a duplicate.
+            if (skipDuplicates && isDuplicate(carried, stack)) continue;
+            items.add(i);
+        }
+        remainingItems = items.size();
+
+        // A dropped worse item made room on the previous tick. Take the better chest item
+        // before any other selection or quick swap can fill that slot again.
+        if (throwOutIfBetterItemSetting.getValue()
+                && takePendingUpgrade(container, chestSize)) {
+            return;
+        }
+        // The toggle replaces gear even when there is spare space. One click per tick keeps
+        // the existing pacing, and the pending target is taken on the next tick.
+        if (throwOutIfBetterItemSetting.getValue()
+                && throwWorseForBetter(container, chestSize, allItems)) {
+            return;
         }
 
         if (items.isEmpty()) {
+            clearPendingUpgrade();
             // Blacklisted stacks are deliberately left in the chest; only an actually empty
             // chest should trigger AutoClose.
             if (!chestHasItems && autoCloseSetting.getValue()
@@ -235,10 +272,10 @@ public class ChestStealer extends Module {
             return;
         }
 
-        // Full is the instant path: no ordering, no quick-swap detour and no one-per-tick
+        // Blatant is the instant path: no ordering, no quick-swap detour and no one-per-tick
         // pacing, so the whole chest leaves before the server sees the next tick.
-        if (MOVE_FULL.equals(moveModeSetting.getValue())) {
-            fullMove(container, chestSize, items);
+        if (MOVE_BLATANT.equals(moveModeSetting.getValue())) {
+            blatantMove(container, chestSize, items);
             return;
         }
 
@@ -598,44 +635,230 @@ public class ChestStealer extends Module {
     }
 
     /**
-     * Throw Away Duplicates: keeps the largest stack of each blacklisted item the player holds
-     * and drops every other one. The drop is limited to a single click, so the rest of the run
-     * and the module's one-click-per-tick pacing are unchanged.
-     *
-     * @return true when a stack was dropped and the caller should wait for the next tick
+     * Free room for each carried item, keyed by {@link #duplicateKey}. Equipped armor is not
+     * part of the chest container, so it is added by hand.
      */
-    private boolean throwDuplicate(Container container, int chestSize) {
+    private Map<String, Integer> carriedRoom(Container container, int chestSize) {
+        Map<String, Integer> room = new HashMap<>();
+        for (int i = chestSize; i < container.inventorySlots.size(); i++) {
+            addRoom(room, container.getSlot(i).getStack());
+        }
+        EntityPlayerSP player = mc.thePlayer;
+        if (player != null) {
+            for (ItemStack stack : player.inventory.armorInventory) addRoom(room, stack);
+        }
+        return room;
+    }
+
+    private static void addRoom(Map<String, Integer> room, ItemStack stack) {
+        if (stack == null) return;
+        String key = duplicateKey(stack);
+        int free = Math.max(0, stack.getMaxStackSize() - stack.stackSize);
+        Integer existing = room.get(key);
+        room.put(key, (existing == null ? 0 : existing) + free);
+    }
+
+    /**
+     * Throw Away Duplicates: true when taking this stack would add a second stack of an item
+     * the player carries. Carried stacks with enough free room merge the whole stack, so that
+     * is not a duplicate.
+     */
+    private static boolean isDuplicate(Map<String, Integer> carried, ItemStack stack) {
+        Integer room = carried.get(duplicateKey(stack));
+        return room != null && stack.stackSize > room;
+    }
+
+    /**
+     * Item identity for the duplicate check. Durability stays out of the key, so a fresh sword
+     * still counts as a copy of a used one; NBT still separates different enchantments.
+     */
+    private static String duplicateKey(ItemStack stack) {
+        String variant = stack.isItemStackDamageable()
+                ? "" : Integer.toString(stack.getMetadata());
+        return Item.getIdFromItem(stack.getItem()) + ":" + variant + ":"
+                + (stack.getTagCompound() == null ? "" : stack.getTagCompound().toString());
+    }
+
+    /**
+     * Drops a worse matching piece of gear when the chest holds a better copy. The chest slot
+     * is remembered so the next tick spends its one click on the upgrade before another item
+     * can change the comparison.
+     *
+     * @return true when an item was dropped and the caller should wait for the next tick
+     */
+    private boolean throwWorseForBetter(Container container, int chestSize, List<Integer> items) {
         EntityPlayerSP player = mc.thePlayer;
         if (player == null || player.inventory.getItemStack() != null) return false;
 
-        Map<String, Integer> kept = new HashMap<>();
-        List<Integer> extras = new ArrayList<>();
-        for (int i = chestSize; i < container.inventorySlots.size(); i++) {
-            ItemStack stack = container.getSlot(i).getStack();
-            if (stack == null || !isBlacklisted(stack)) continue;
-            String key = duplicateKey(stack);
-            Integer existing = kept.get(key);
-            if (existing == null) {
-                kept.put(key, i);
-                continue;
-            }
-            ItemStack existingStack = container.getSlot(existing).getStack();
-            if (existingStack != null && stack.stackSize > existingStack.stackSize) {
-                extras.add(existing);
-                kept.put(key, i);
-            } else {
-                extras.add(i);
+        int bestChestSlot = -1;
+        int bestInventorySlot = -1;
+        double bestGain = 0.0D;
+        for (int chestSlot : items) {
+            ItemStack candidate = container.getSlot(chestSlot).getStack();
+            int group = gearGroup(candidate);
+            if (group < 0) continue;
+
+            double candidateScore = gearScore(candidate);
+            for (int i = chestSize; i < container.inventorySlots.size(); i++) {
+                ItemStack current = container.getSlot(i).getStack();
+                if (gearGroup(current) != group) continue;
+
+                double gain = candidateScore - gearScore(current);
+                if (gain > bestGain) {
+                    bestGain = gain;
+                    bestChestSlot = chestSlot;
+                    bestInventorySlot = i;
+                }
             }
         }
-        if (extras.isEmpty()) return false;
-        mc.playerController.windowClick(container.windowId, extras.get(0), 1, 4, player);
+
+        if (bestChestSlot < 0) return false;
+        mc.playerController.windowClick(container.windowId, bestInventorySlot, 1, 4, player);
+        pendingUpgradeSlot = bestChestSlot;
+        pendingUpgradeWindowId = container.windowId;
         return true;
     }
 
-    /** Item identity for the duplicate check: item, damage value and NBT, never the stack size. */
-    private static String duplicateKey(ItemStack stack) {
-        return Item.getIdFromItem(stack.getItem()) + ":" + stack.getMetadata() + ":"
-                + (stack.getTagCompound() == null ? "" : stack.getTagCompound().toString());
+    /** Takes the upgrade that a previous tick made room for. */
+    private boolean takePendingUpgrade(Container container, int chestSize) {
+        if (pendingUpgradeSlot < 0) return false;
+        if (pendingUpgradeWindowId != container.windowId || pendingUpgradeSlot >= chestSize) {
+            clearPendingUpgrade();
+            return false;
+        }
+
+        EntityPlayerSP player = mc.thePlayer;
+        if (player == null) {
+            clearPendingUpgrade();
+            return false;
+        }
+        // Keep the target queued until the cursor is empty; a window click with a held stack
+        // would act on that stack instead of moving the chest item.
+        if (player.inventory.getItemStack() != null) return true;
+
+        ItemStack stack = container.getSlot(pendingUpgradeSlot).getStack();
+        if (stack == null || isBlacklisted(stack)
+                || !hasSpaceFor(container, chestSize, stack)
+                || hasEqualOrBetterGear(container, chestSize, stack)) {
+            clearPendingUpgrade();
+            return false;
+        }
+
+        int slot = pendingUpgradeSlot;
+        clearPendingUpgrade();
+        if (MOVE_DRAG.equals(moveModeSetting.getValue())) {
+            dragAndDrop(container, slot, chestSize, stack);
+        } else {
+            mc.playerController.windowClick(container.windowId, slot, 0, 1, mc.thePlayer);
+        }
+        return true;
+    }
+
+    private void clearPendingUpgrade() {
+        pendingUpgradeSlot = -1;
+        pendingUpgradeWindowId = -1;
+    }
+
+    /**
+     * A matching gear group. Armor only compares against the same armor slot; weapons and
+     * tools only compare against the same kind, so the toggle never replaces a shovel with a
+     * sword or a helmet with boots.
+     */
+    private static int gearGroup(ItemStack stack) {
+        if (stack == null) return -1;
+        Item item = stack.getItem();
+        if (item instanceof ItemArmor) return ((ItemArmor) item).armorType;
+        if (item instanceof ItemSword) return 10;
+        if (item instanceof ItemAxe) return 11;
+        if (item instanceof ItemPickaxe) return 12;
+        if (item instanceof ItemSpade) return 13;
+        return item instanceof ItemBow ? 14 : -1;
+    }
+
+    /**
+     * Compares gear inside one group: material first, then the enchantments that matter for
+     * that group, with remaining durability only as a tiebreaker.
+     */
+    private static double gearScore(ItemStack stack) {
+        Item item = stack.getItem();
+        double score = 0.0D;
+
+        if (item instanceof ItemArmor) {
+            score += ((ItemArmor) item).damageReduceAmount * 10.0D;
+            score += enchantLevel(Enchantment.protection, stack) * 3.0D;
+            score += enchantLevel(Enchantment.blastProtection, stack) * 0.75D;
+            score += enchantLevel(Enchantment.fireProtection, stack) * 0.75D;
+            score += enchantLevel(Enchantment.projectileProtection, stack) * 0.75D;
+            score += enchantLevel(Enchantment.thorns, stack) * 0.2D;
+            score += enchantLevel(Enchantment.featherFalling, stack) * 0.2D;
+        } else if (item instanceof ItemSword || item instanceof ItemAxe) {
+            score += weaponDamage(stack);
+            score += enchantLevel(Enchantment.fireAspect, stack) * 0.4D;
+            score += enchantLevel(Enchantment.knockback, stack) * 0.2D;
+        } else if (item instanceof ItemPickaxe) {
+            score += stack.getStrVsBlock(Blocks.stone)
+                    + enchantLevel(Enchantment.efficiency, stack)
+                    + stack.getMaxDamage() / 100.0D;
+        } else if (item instanceof ItemSpade) {
+            score += stack.getStrVsBlock(Blocks.dirt)
+                    + enchantLevel(Enchantment.efficiency, stack)
+                    + stack.getMaxDamage() / 100.0D;
+        } else if (item instanceof ItemBow) {
+            score += enchantLevel(Enchantment.power, stack) * 2.0D;
+            score += enchantLevel(Enchantment.punch, stack);
+            score += enchantLevel(Enchantment.flame, stack);
+            score += enchantLevel(Enchantment.infinity, stack);
+        }
+
+        score += enchantLevel(Enchantment.unbreaking, stack) * 0.05D;
+        score += durabilityFraction(stack) * 0.01D;
+        return score;
+    }
+
+    /** Attack damage including the sword family enchantments, without durability. */
+    private static double weaponDamage(ItemStack stack) {
+        double damage = 1.0D;
+        for (Map.Entry<String, AttributeModifier> entry
+                : stack.getAttributeModifiers().entries()) {
+            if (SharedMonsterAttributes.attackDamage.getAttributeUnlocalizedName()
+                    .equals(entry.getKey())) {
+                damage += entry.getValue().getAmount();
+            }
+        }
+
+        Item item = stack.getItem();
+        if (item instanceof ItemSword || item instanceof ItemAxe) {
+            damage += enchantLevel(Enchantment.sharpness, stack) * 1.25D;
+        }
+        if (item instanceof ItemSword) {
+            damage += enchantLevel(Enchantment.smite, stack) * 0.5D;
+            damage += enchantLevel(Enchantment.baneOfArthropods, stack) * 0.5D;
+        }
+        return damage;
+    }
+
+    private static int enchantLevel(Enchantment enchantment, ItemStack stack) {
+        return EnchantmentHelper.getEnchantmentLevel(enchantment.effectId, stack);
+    }
+
+    /** True when the inventory already has a matching piece that is at least as good. */
+    private static boolean hasEqualOrBetterGear(Container container, int chestSize,
+            ItemStack candidate) {
+        int group = gearGroup(candidate);
+        if (group < 0) return false;
+        double candidateScore = gearScore(candidate);
+        for (int i = chestSize; i < container.inventorySlots.size(); i++) {
+            ItemStack current = container.getSlot(i).getStack();
+            if (gearGroup(current) == group && gearScore(current) >= candidateScore) return true;
+        }
+        return false;
+    }
+
+    /** Remaining durability from 0 to 1, used only to break an otherwise equal score. */
+    private static double durabilityFraction(ItemStack stack) {
+        int max = stack.getMaxDamage();
+        if (max <= 0) return 1.0D;
+        return Math.max(0, max - stack.getItemDamage()) / (double) max;
     }
 
     private boolean throwJunk(Container container, int chestSize) {
@@ -656,20 +879,26 @@ public class ChestStealer extends Module {
     }
 
     /**
-     * Full: shift-click every non-blacklisted stack in the same tick. It deliberately skips
+     * Blatant: shift-click every non-blacklisted stack in the same tick. It deliberately skips
      * Quick Swaps and the selection order, since both exist to pace a human-looking single
      * click per tick and that pacing is the only reason the other modes are not instant.
      */
-    private void fullMove(Container container, int chestSize, List<Integer> items) {
+    private void blatantMove(Container container, int chestSize, List<Integer> items) {
         EntityPlayerSP player = mc.thePlayer;
         if (player == null) return;
         boolean moved = false;
+        boolean skipDuplicates = duplicatesSetting.getValue();
+        Map<String, Integer> carried = skipDuplicates ? carriedRoom(container, chestSize) : null;
         for (int slot : items) {
             ItemStack stack = container.getSlot(slot).getStack();
             if (stack == null || isBlacklisted(stack)) continue;
+            // The list was built before this tick's clicks, so check the carried stacks
+            // again before each one: the first copy may already sit in the inventory.
+            if (skipDuplicates && isDuplicate(carried, stack)) continue;
             if (!hasSpaceFor(container, chestSize, stack)) continue;
             mc.playerController.windowClick(container.windowId, slot, 0, 1, player);
             moved = true;
+            if (skipDuplicates) carried = carriedRoom(container, chestSize);
         }
         if (!moved && FULL_THROW.equals(onFullSetting.getValue())) {
             throwJunk(container, chestSize);
@@ -790,15 +1019,7 @@ public class ChestStealer extends Module {
         if (!isEnabled() || !(mc.currentScreen instanceof GuiChest) || mc.thePlayer == null) {
             return null;
         }
-        Container container = mc.thePlayer.openContainer;
-        if (container == null) return null;
-        int chestSize = chestSlots(container);
-        int remaining = 0;
-        for (int i = 0; i < chestSize; i++) {
-            ItemStack stack = container.getSlot(i).getStack();
-            if (stack != null && !isBlacklisted(stack)) remaining++;
-        }
-        return remaining == 0 ? null : Integer.toString(remaining);
+        return remainingItems <= 0 ? null : Integer.toString(remainingItems);
     }
 
     @Override
@@ -806,12 +1027,16 @@ public class ChestStealer extends Module {
         auraWorld = mc.theWorld;
         auraHandled.clear();
         auraNextActionTick = 0;
+        remainingItems = 0;
         clearAuraTarget();
+        clearPendingUpgrade();
     }
 
     @Override
     public void onDisable() {
         auraHandled.clear();
+        remainingItems = 0;
         clearAuraTarget();
+        clearPendingUpgrade();
     }
 }

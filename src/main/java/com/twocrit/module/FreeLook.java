@@ -56,7 +56,7 @@ public class FreeLook extends Module {
     private int savedPerspective;
 
     public FreeLook() {
-        super("FreeLook", Category.RENDER);
+        super("FreeLook", Category.VISUALS);
         settings.add(perspectiveSetting);
         settings.add(maxYawSetting);
         settings.add(invertPitchSetting);

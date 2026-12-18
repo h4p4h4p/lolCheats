@@ -3,15 +3,10 @@ package com.twocrit.module;
 import com.twocrit.TwoCrit;
 import com.twocrit.gui.Theme;
 import com.twocrit.settings.BooleanSetting;
-import com.twocrit.settings.SliderSetting;
+import com.twocrit.settings.ModeSetting;
 import com.twocrit.util.DumbNames;
-import com.twocrit.util.GuiFont;
 import com.twocrit.util.NameFormat;
 import com.twocrit.util.RenderUtil;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.ScaledResolution;
-import net.minecraft.client.renderer.GlStateManager;
-import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
@@ -23,11 +18,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The enabled-module list, right-aligned and drawn by its own module.
- *
- * <p>It used to be a HUD element, so it followed the HUD's toggle and settings. It is now a
- * module of its own: its toggle, filters, position and scale live here and it draws even when
- * the HUD is switched off.</p>
+ * The enabled-module list. The module owns the rows, the filters and the fade; the
+ * {@code ArrayListHudElement} owns where the list sits on screen and how large it is drawn,
+ * exactly like the TargetInfo panel.
  */
 public class ArrayListModule extends Module {
 
@@ -38,18 +31,22 @@ public class ArrayListModule extends Module {
     private static final float SLIDE_PIXELS = 4.0F;
 
     private final BooleanSetting hideTagsSetting = new BooleanSetting("Hide Tags", false);
-    private final BooleanSetting hideRenderModulesSetting =
-            new BooleanSetting("Hide Render Modules", false);
+    private static final String SEP_SPACE = "Space";
+    private static final String SEP_DASH = "Dash";
+    private static final String SEP_SLASH = "Slash";
+    private static final String SEP_DOUBLE_SLASH = "Double Slash";
+    private static final String SEP_PIPE = "Pipe";
+    private static final String SEP_BRACKET = "Bracket";
+
+    private final ModeSetting separatorSetting = new ModeSetting("Separator",
+            new String[]{SEP_SPACE, SEP_DASH, SEP_SLASH, SEP_DOUBLE_SLASH, SEP_PIPE,
+                    SEP_BRACKET}, 0);
+    private final BooleanSetting hideVisualsModulesSetting =
+            new BooleanSetting("Hide Visuals Modules", false);
     private final BooleanSetting hidePlayerModulesSetting =
             new BooleanSetting("Hide Player Modules", false);
     private final BooleanSetting dumbNamesSetting =
             new BooleanSetting("Dumb Names", "DumbNames", false);
-    /** Distance of the list's right edge from the right edge of the screen. */
-    private final SliderSetting xSetting = new SliderSetting("X Offset", "X", 2, 0, 1000, 1);
-    private final SliderSetting ySetting = new SliderSetting("Y", 2, 0, 1000, 1);
-    private final SliderSetting scaleSetting = new SliderSetting("Scale", 100, 50, 300, 5);
-
-    private final Minecraft mc = Minecraft.getMinecraft();
 
     /** Rows and their measured width, rebuilt once a tick instead of once per read. */
     private List<Row> cachedRows;
@@ -62,30 +59,13 @@ public class ArrayListModule extends Module {
     private long lastFrameNanos;
 
     public ArrayListModule() {
-        super("Array List", Category.RENDER);
+        super("Array List", Category.VISUALS);
         settings.add(hideTagsSetting);
-        settings.add(hideRenderModulesSetting);
+        settings.add(separatorSetting);
+        settings.add(hideVisualsModulesSetting);
         settings.add(hidePlayerModulesSetting);
         settings.add(dumbNamesSetting);
-        settings.add(xSetting);
-        settings.add(ySetting);
-        settings.add(scaleSetting);
         MinecraftForge.EVENT_BUS.register(this);
-    }
-
-    @SubscribeEvent
-    public void onRender(RenderGameOverlayEvent.Post event) {
-        if (event.type != RenderGameOverlayEvent.ElementType.TEXT) return;
-        if (!isEnabled()) return;
-        // Any screen covers the game, and the F3 overlay uses the same screen space.
-        if (mc.currentScreen != null || mc.gameSettings.showDebugInfo) return;
-
-        GuiFont.beginBatch();
-        try {
-            drawRows();
-        } finally {
-            GuiFont.endBatch();
-        }
     }
 
     @SubscribeEvent
@@ -94,44 +74,42 @@ public class ArrayListModule extends Module {
         cachedRows = null;
     }
 
-    private void drawRows() {
+    /** Drawn width of the widest row, including rows that are still fading out. */
+    public int getListWidth() {
+        int width = 0;
+        for (Row row : rows()) width = Math.max(width, row.width);
+        return width;
+    }
+
+    /** Drawn height of the whole list, including rows that are still fading out. */
+    public int getListHeight() {
+        return rows().size() * (RenderUtil.getGuiTextHeightInt() + LINE_GAP);
+    }
+
+    /** Draws the list with its right edge on {@code left + width} and its top on {@code top}. */
+    public void renderList(int left, int top) {
+        if (!isEnabled()) return;
         List<Row> rows = rows();
         if (rows.isEmpty()) return;
         updateAnimations();
 
-        ScaledResolution sr = new ScaledResolution(mc);
-        float right = Math.max(0.0F, sr.getScaledWidth() - (float) xSetting.getValue());
-        float top = Math.max(0.0F, (float) ySetting.getValue());
-        float scale = (float) (scaleSetting.getValue() / 100.0D);
-
-        // Scale about the top-right corner, so a scaled list stays pinned to its edge.
-        boolean scaled = scale != 1.0F;
-        if (scaled) {
-            GlStateManager.pushMatrix();
-            GlStateManager.translate(right, top, 0.0F);
-            GlStateManager.scale(scale, scale, 1.0F);
-            GlStateManager.translate(-right, -top, 0.0F);
-        }
-        try {
-            int lineHeight = RenderUtil.getGuiTextHeightInt() + LINE_GAP;
-            float y = top;
-            for (Row row : rows) {
-                float visible = progressOf(row.module);
-                if (visible > 0.001F) {
-                    // Rows are right-aligned; a new one slides in from the right edge.
-                    float slide = (1.0F - visible) * SLIDE_PIXELS;
-                    float rowX = right - row.width + slide;
-                    RenderUtil.drawGuiStringShadow(row.name, rowX, y,
-                            RenderUtil.withAlpha(Theme.ACCENT, visible));
-                    if (row.suffixWidth > 0) {
-                        RenderUtil.drawGuiStringShadow(row.suffix, rowX + row.nameWidth, y,
-                                RenderUtil.withAlpha(Theme.TEXT_GRAY, visible));
-                    }
+        int width = getListWidth();
+        int lineHeight = RenderUtil.getGuiTextHeightInt() + LINE_GAP;
+        float y = top;
+        for (Row row : rows) {
+            float visible = progressOf(row.module);
+            if (visible > 0.001F) {
+                // Rows are right-aligned; a new one slides in from the right edge.
+                float slide = (1.0F - visible) * SLIDE_PIXELS;
+                float rowX = left + width - row.width + slide;
+                RenderUtil.drawGuiStringShadow(row.name, rowX, y,
+                        RenderUtil.withAlpha(Theme.ACCENT, visible));
+                if (row.suffixWidth > 0) {
+                    RenderUtil.drawGuiStringShadow(row.suffix, rowX + row.nameWidth, y,
+                            RenderUtil.withAlpha(Theme.TEXT_GRAY, visible));
                 }
-                y += lineHeight;
             }
-        } finally {
-            if (scaled) GlStateManager.popMatrix();
+            y += lineHeight;
         }
     }
 
@@ -165,12 +143,12 @@ public class ArrayListModule extends Module {
             return Collections.emptyList();
         }
         boolean hideTags = hideTagsSetting.getValue();
-        boolean hideRender = hideRenderModulesSetting.getValue();
+        boolean hideVisuals = hideVisualsModulesSetting.getValue();
         boolean hidePlayer = hidePlayerModulesSetting.getValue();
         boolean dumbNames = dumbNamesSetting.getValue();
         List<Row> rows = new ArrayList<Row>();
         for (Module module : TwoCrit.INSTANCE.moduleManager.getModules()) {
-            if (hideRender && module.getCategory() == Category.RENDER) continue;
+            if (hideVisuals && module.getCategory() == Category.VISUALS) continue;
             if (hidePlayer && module.getCategory() == Category.PLAYER) continue;
             boolean shown = module.isEnabled();
             // A row that is fading out is kept until its progress reaches zero.
@@ -178,13 +156,55 @@ public class ArrayListModule extends Module {
             String tag = hideTags ? null : module.getTag();
             String name = dumbNames ? DumbNames.of(module.getName())
                     : NameFormat.moduleSpaced(module);
-            rows.add(new Row(module, name, tag == null || tag.isEmpty() ? "" : " " + tag, shown));
+            rows.add(new Row(module, name, tagText(separatorText(), tag), shown));
         }
         // Widest first, and equal widths keep registration order (stable sort).
         rows.sort((a, b) -> Integer.compare(b.width, a.width));
         List<Row> built = Collections.unmodifiableList(rows);
         cachedRows = built;
         return built;
+    }
+
+    /** The separator picker's text, before the tag. Space adds nothing of its own. */
+    private String separatorText() {
+        String mode = separatorSetting.getValue();
+        if (SEP_DASH.equals(mode)) return " -";
+        if (SEP_SLASH.equals(mode)) return " /";
+        if (SEP_DOUBLE_SLASH.equals(mode)) return " //";
+        if (SEP_PIPE.equals(mode)) return " |";
+        if (SEP_BRACKET.equals(mode)) return " [";
+        return "";
+    }
+
+    /**
+     * The text between the module name and its tag. One space always sits between the separator
+     * and the tag, so the presets read "Aura Tag", "Aura - Tag", "Aura // Tag" and so on. A
+     * trailing opening bracket is closed after the tag instead.
+     */
+    private static String tagText(String separator, String tag) {
+        if (tag == null || tag.isEmpty()) return "";
+        char close = closingBracket(separator);
+        if (close != 0) {
+            return tag.charAt(tag.length() - 1) == close
+                    ? separator + tag : separator + tag + close;
+        }
+        return separator + " " + tag;
+    }
+
+    private static char closingBracket(String separator) {
+        if (separator.isEmpty()) return 0;
+        switch (separator.charAt(separator.length() - 1)) {
+            case '[':
+                return ']';
+            case '(':
+                return ')';
+            case '{':
+                return '}';
+            case '<':
+                return '>';
+            default:
+                return 0;
+        }
     }
 
     private static final class Row {

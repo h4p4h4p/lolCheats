@@ -7,7 +7,7 @@ import net.minecraft.client.entity.EntityPlayerSP;
  * Decides which module owns this tick's silent rotation.
  *
  * <p>{@link SilentLook} carries exactly one rotation per tick, but several modules can ask
- * for it: KillAura aims at a target, Scaffold aims at the block it is about to place, and
+ * for it: Aura aims at a target, Scaffold aims at the block it is about to place, and
  * both ease their aim back to the camera when they have nothing to do. Before this class the
  * caller whose tick handler ran last won, which depended on module registration order and
  * changed when a module was toggled. A module could also send a click for a rotation that
@@ -34,6 +34,8 @@ public final class CombatArbiter {
     public static final int PRIORITY_ASSIST = 50;
     /** An aim a block placement depends on. */
     public static final int PRIORITY_MOVEMENT = 60;
+    /** A placement aim that must also steer the walk, above Speed's cosmetic angle. */
+    public static final int PRIORITY_PLACE = 70;
     /** An aim a hit depends on. */
     public static final int PRIORITY_COMBAT = 100;
 

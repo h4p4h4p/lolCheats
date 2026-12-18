@@ -1,6 +1,6 @@
 package com.twocrit.module;
 
-import com.twocrit.TwoCrit;
+import com.twocrit.command.CommandManager;
 import com.twocrit.settings.BooleanSetting;
 import com.twocrit.settings.ModeSetting;
 import com.twocrit.settings.Setting;
@@ -22,10 +22,10 @@ import net.minecraft.init.Blocks;
 import net.minecraft.network.Packet;
 import net.minecraft.network.play.client.C03PacketPlayer;
 import net.minecraft.network.play.server.S08PacketPlayerPosLook;
+import net.minecraft.network.play.server.S12PacketEntityVelocity;
 import net.minecraft.potion.Potion;
 import net.minecraft.util.AxisAlignedBB;
 import net.minecraft.util.BlockPos;
-import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.MovementInput;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
@@ -46,22 +46,18 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
  * without gravity. A ground-flagged position packet is mixed in so the server keeps seeing a
  * grounded player instead of a long airborne streak.</p>
  *
- * <p>Rewound is Rise 6.9.95's Rewound Fly (RewoundFlyMode) ported whole, phase machine and
- * all. Switching it on does not start a fly immediately: standing still jumps into a hover
- * disabler that waits for the server to set the player back (an S08) and then runs Rise's
- * 90-tick disabler; moving in the air waits to land; only moving on the ground starts the fly
- * at once. Starting it also switches Speed off and then stages the movement, but only once
- * the Damage setting allows it: Self sends the fall-damage ritual (ceil(3.0 / 0.42)
- * climb-and-return position packets, with Jump Boost raising the fall height) at the fly
- * start, while Wait sends nothing and pauses the whole module (still enabled, claiming no
- * motion) until the server has hurt the player. Stage 0 flies at NoCheatPlus's allowed distance,
- * stage 1 lifts off with 0.3999 and multiplies it by Lift-off, and stage 2 onwards flies at
- * Speed. With Always Boost on the speed never decays, otherwise it loses a Friction-th per
- * tick and is clamped to the allowed distance; Vanilla Kick Bypass drops the player 0.04
- * every fortieth tick. Falling three blocks below the last grounded Y switches to the Drop
- * Speed glide. The timer runs at Damage Timer during the first two fly stages, Boost Timer
- * for Boost Timer Duration after the lift-off, and Glide Timer otherwise. Horizontal movement
- * is the input direction at the current speed, and the sneak input is suppressed entirely.</p>
+ * <p>Rewound is LiquidBounce's FlyRewound port for rewound.cc. A grounded start sends the
+ * fall-damage ritual (climb-and-return position packets 0.425 apart) and then, with Wait Until
+ * Damage on, keeps the fly off until the server's health update shows the damage landed, so
+ * the hit and its knockback happen first. Only then does it stage 0.3 of NoCheatPlus's base
+ * speed, a 0.3999 lift at
+ * 2.149 times the current speed, and the fly itself at Speed times the base. From there the
+ * horizontal speed loses a Decay-th of itself each tick, the vertical motion is cleared, and
+ * the player is nudged 1.0E-14 down unless the feet are already within 1.0E-4 of ground. An
+ * airborne start skips the ritual and begins at the fly speed. A server set-back resets the
+ * speed, inbound entity velocity is cancelled once the fly is moving, and the Timer setting
+ * adds LiquidBounce's 1.0766 base rate with a short Boost Timer ramp
+ * over Boost Ticks. Horizontal movement is the raw input direction and sneak is suppressed.</p>
  *
  * <p>Vulcan is the current Rise 6.9.95 Vulcan 2 behaviour: outgoing movement packets are held
  * for a rolling 25 seconds, while the local player glides at Rise's slow-fall motion and 0.2
@@ -98,14 +94,16 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
     private static final int SPOOF_INTERVAL = 4;
     private static final double START_CLIP = 0.5D;
 
-    // Rise 6.9.95 RewoundFlyMode's staged fly.
-    private static final double REWOUND_JUMP_MOTION = 0.3999D;
-    private static final double REWOUND_FALL_MOTION = -1.0E-6D;
-    private static final double REWOUND_KICK_BYPASS_Y = -0.04D;
-    private static final int REWOUND_KICK_BYPASS_INTERVAL = 40;
-    private static final double REWOUND_DROP_FALL_LIMIT = 3.0D;
-    private static final int REWOUND_HOVER_FAIL_TICKS = 200;
-    private static final int REWOUND_DISABLER_TICKS = 90;
+    // LiquidBounce FlyRewound's staged fly.
+    private static final double REWOUND_LIFT = 0.3999D;
+    private static final double REWOUND_LIFT_SPEED = 2.149D;
+    private static final double REWOUND_DAMAGE_OFFSET = 0.425D;
+    private static final double REWOUND_DAMAGE_DEPTH = 3.0D;
+    private static final double REWOUND_GROUND_EPSILON = 1.0E-4D;
+    private static final double REWOUND_GROUND_NUDGE = 1.0E-14D;
+    /** Ticks the ritual gets before the fly stops waiting for the damage and starts anyway. */
+    private static final int REWOUND_DAMAGE_TIMEOUT = 40;
+    private static final float REWOUND_TIMER_BASE = 1.0766F;
     private static final String REWOUND_INPUT = "Flight.rewound";
     private static final double NCP_BASE_MOVE_SPEED = 0.2873D;
 
@@ -117,23 +115,12 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
     private static final double VULCAN_DIAGONAL_GROUND = 0.0026000750109401644D;
     private static final double VULCAN_DIAGONAL_AIR = 5.199896488849598E-4D;
 
-    private static final double REWOUND_DAMAGE_STEP = 0.42D;
-    // Rise sends 3.0, which NCP's NoFall clears without damage (it subtracts 3.0 and only
-    // deals damage from a 4.0 fall up), so the ritual targets 4.2: ten pairs.
-    private static final double REWOUND_DAMAGE_DEPTH = 4.2D;
-
-
-
     // LiquidBounce's Fly caps its stride force at 0.1 of the horizontal movement speed.
     private static final float STRIDE_FORCE_CAP = 0.1F;
-    private static final String DAMAGE_SELF = "Self";
-    private static final String DAMAGE_WAIT = "Wait";
 
     // Settings dropdowns: each mode's rows are folded into a few named categories so the
     // module opens as a short list instead of a page of sliders.
     private static final String REWOUND_GROUP = "Rewound";
-    private static final String REWOUND_TIMERS_GROUP = "Rewound Timers";
-    private static final String REWOUND_BYPASS_GROUP = "Rewound Bypass";
 
 
     // The NCP submodes, all behind the single NCP entry: Rise 6.9.95's Old and Latest NCP,
@@ -192,27 +179,18 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
     private final SliderSetting verticalSpeedSetting = new SliderSetting("Vertical Speed",
             0.062, 0.01, 0.5, 0.001);
     private final SliderSetting rewoundSpeedSetting = new SliderSetting("Speed",
-            1.2D, 0.8D, 2.0D, 0.05D);
-    private final SliderSetting rewoundLiftOffSetting = new SliderSetting("Lift-off",
-            2.14D, 1.0D, 3.0D, 0.01D);
-    private final SliderSetting rewoundFrictionSetting = new SliderSetting("Friction",
-            159.9D, 20.0D, 400.0D, 0.1D);
-    private final SliderSetting rewoundDropSpeedSetting = new SliderSetting("Drop Speed",
-            4.0D, 0.5D, 8.0D, 0.1D);
-    private final SliderSetting rewoundDamageTimerSetting = new SliderSetting("Damage Timer",
-            1.0D, 0.1D, 3.0D, 0.05D);
+            4.2D, 2.5D, 4.5D, 0.1D);
+    private final SliderSetting rewoundDecaySetting = new SliderSetting("Decay",
+            159.0D, 159.0D, 600.0D, 1.0D);
     private final SliderSetting rewoundBoostTimerSetting = new SliderSetting("Boost Timer",
-            1.2D, 0.1D, 3.0D, 0.05D);
-    private final SliderSetting rewoundBoostDurationSetting = new SliderSetting(
-            "Boost Timer Duration (ms)", 1250.0D, 50.0D, 5000.0D, 50.0D);
-    private final SliderSetting rewoundGlideTimerSetting = new SliderSetting("Glide Timer",
-            1.0D, 0.1D, 3.0D, 0.05D);
-    private final SliderSetting rewoundDisablerSpeedSetting = new SliderSetting(
-            "Disabler Speed", 1.2D, 0.2D, 5.0D, 0.05D);
-    private final BooleanSetting rewoundKickBypassSetting =
-            new BooleanSetting("Vanilla Kick Bypass", true);
-    private final BooleanSetting rewoundAlwaysBoostSetting =
-            new BooleanSetting("Always Boost (Test)", true);
+            2.0D, 1.0D, 3.5D, 0.05D);
+    private final SliderSetting rewoundBoostTicksSetting = new SliderSetting("Boost Ticks",
+            15.0D, 1.0D, 40.0D, 1.0D);
+    private final BooleanSetting rewoundTimerSetting =
+            new BooleanSetting("Timer", false);
+    /** Keeps the fly off until the ritual's fall damage lands. Off runs the old start order. */
+    private final BooleanSetting rewoundWaitDamageSetting =
+            new BooleanSetting("Wait Until Damage", true);
     private final BooleanSetting startClipSetting = new BooleanSetting("Start Clip", true);
     private final BooleanSetting spoofGroundSetting = new BooleanSetting("Spoof Ground", true);
     private final SliderSetting vulcanHoldSetting = new SliderSetting("Hold (ms)",
@@ -232,14 +210,9 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
     private float strideSavedCameraYaw;
     private float strideSavedPrevCameraYaw;
     private boolean strideOverridden;
-    private final ModeSetting damageSetting = new ModeSetting("Damage",
-            new String[]{DAMAGE_SELF, DAMAGE_WAIT}, 0);
-
     private final Minecraft mc = Minecraft.getMinecraft();
     private String activeMode;
     private boolean wasFlying;
-    // Wait mode holds the whole module idle, still enabled, until the server hurts the player.
-    private boolean paused;
 
     // Packet and Rewound modes share the same anchored movement: remember where vanilla
     // started the tick and replace its movement with our own motion.
@@ -251,34 +224,26 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
 
 
 
-    private enum RewoundPhase {
-        FLY,
-        WAIT_LAND,
-        DROP,
-        HOVER_RISE,
-        HOVER,
-        FREE
-    }
-
-    // Rise's Rewound Fly state: the phase, the stage inside FLY and its two tick counters.
-    private RewoundPhase rewoundPhase = RewoundPhase.HOVER;
+    // LiquidBounce's Rewound Fly state: the start stage, the speed it carries, and the
+    // per-tick motion quirks. Stage 0 is the grounded ritual, 1 is the 0.3-base wait, 2 is
+    // the lift, 3 arms the fly, and 4 is the decaying fly.
     private double rewoundMoveSpeed;
+    private double rewoundMotionY;
+    private boolean rewoundMotionSet;
+    private int rewoundBoostTick = Integer.MAX_VALUE;
     private int rewoundStage;
-    private int rewoundTicks;
-    private int rewoundPhaseTicks;
-    private boolean rewoundBoosted;
-    private int rewoundBoostTick;
     private double rewoundAnchorX;
     private double rewoundAnchorY;
     private double rewoundAnchorZ;
-    private double rewoundStartMotionY;
-    private boolean rewoundGrounded;
-    private double rewoundGroundY;
     private boolean rewoundFlying;
+    /** The ritual is out and the fly waits for the health drop it causes. */
+    private volatile boolean rewoundWaitingDamage;
+    private double rewoundHealthBefore;
+    private int rewoundWaitTicks;
     private volatile boolean rewoundArmed;
+    private volatile boolean rewoundSetbackPending;
+    private volatile int rewoundEntityId = -1;
     private boolean rewoundInput;
-    private volatile boolean rewoundSetback;
-    private Module rewoundSpeedModule;
 
     // Vulcan holds every outgoing C03 through the coordinator. The queue is touched by the
     // client thread for expiry and by the Netty event loop for capture/release.
@@ -307,37 +272,26 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
         settings.add(horizontalSpeedSetting);
         settings.add(verticalSpeedSetting);
         settings.add(rewoundSpeedSetting);
-        settings.add(rewoundLiftOffSetting);
-        settings.add(rewoundFrictionSetting);
-        settings.add(rewoundDropSpeedSetting);
-        settings.add(rewoundDamageTimerSetting);
+        settings.add(rewoundDecaySetting);
         settings.add(rewoundBoostTimerSetting);
-        settings.add(rewoundBoostDurationSetting);
-        settings.add(rewoundGlideTimerSetting);
-        settings.add(rewoundDisablerSpeedSetting);
-        settings.add(rewoundKickBypassSetting);
-        settings.add(rewoundAlwaysBoostSetting);
+        settings.add(rewoundBoostTicksSetting);
+        settings.add(rewoundTimerSetting);
+        settings.add(rewoundWaitDamageSetting);
         settings.add(startClipSetting);
         settings.add(spoofGroundSetting);
         settings.add(vulcanHoldSetting);
         settings.add(ncpModeSetting);
         settings.add(ncpLatestModeSetting);
         settings.add(ncpOld2MotionSetting);
-        settings.add(damageSetting);
         settings.add(strideSetting);
 
-        // Rewound: what the fly moves at, when its timers run, and the bypass switches.
+        // Rewound: what the fly moves at and how its short timer boost ramps.
         rewoundSpeedSetting.setGroup(REWOUND_GROUP);
-        rewoundLiftOffSetting.setGroup(REWOUND_GROUP);
-        rewoundFrictionSetting.setGroup(REWOUND_GROUP);
-        rewoundDropSpeedSetting.setGroup(REWOUND_GROUP);
-        rewoundDamageTimerSetting.setGroup(REWOUND_TIMERS_GROUP);
-        rewoundBoostTimerSetting.setGroup(REWOUND_TIMERS_GROUP);
-        rewoundBoostDurationSetting.setGroup(REWOUND_TIMERS_GROUP);
-        rewoundGlideTimerSetting.setGroup(REWOUND_TIMERS_GROUP);
-        rewoundDisablerSpeedSetting.setGroup(REWOUND_BYPASS_GROUP);
-        rewoundKickBypassSetting.setGroup(REWOUND_BYPASS_GROUP);
-        rewoundAlwaysBoostSetting.setGroup(REWOUND_BYPASS_GROUP);
+        rewoundDecaySetting.setGroup(REWOUND_GROUP);
+        rewoundBoostTimerSetting.setGroup(REWOUND_GROUP);
+        rewoundBoostTicksSetting.setGroup(REWOUND_GROUP);
+        rewoundTimerSetting.setGroup(REWOUND_GROUP);
+        rewoundWaitDamageSetting.setGroup(REWOUND_GROUP);
 
         strideSetting.setGroup("Visuals");
         PacketHoldCoordinator.register("Flight.vulcan",
@@ -353,12 +307,9 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
                 || setting == startClipSetting || setting == spoofGroundSetting) {
             return packet();
         }
-        if (setting == rewoundSpeedSetting || setting == rewoundLiftOffSetting
-                || setting == rewoundFrictionSetting || setting == rewoundDropSpeedSetting
-                || setting == rewoundDamageTimerSetting || setting == rewoundBoostTimerSetting
-                || setting == rewoundBoostDurationSetting || setting == rewoundGlideTimerSetting
-                || setting == rewoundDisablerSpeedSetting || setting == rewoundKickBypassSetting
-                || setting == rewoundAlwaysBoostSetting) {
+        if (setting == rewoundSpeedSetting || setting == rewoundDecaySetting
+                || setting == rewoundBoostTimerSetting || setting == rewoundBoostTicksSetting
+                || setting == rewoundTimerSetting || setting == rewoundWaitDamageSetting) {
             return rewound();
         }
         if (setting == vulcanHoldSetting) return vulcan();
@@ -369,7 +320,6 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
         if (setting == ncpOld2MotionSetting) {
             return ncp() && NCP_OLD_2.equals(ncpModeSetting.getValue());
         }
-        if (setting == damageSetting) return rewound();
         return super.isSettingVisible(setting);
     }
 
@@ -398,26 +348,11 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
      * Declares Flight's claim on the tick before any movement module writes. Flight outranks
      * Speed and LongJump because switching it on is an explicit request to fly.
      */
-    /**
-     * True while Wait mode is holding the module: the setting asks for a server hit, the active
-     * mode is one that waits for it, and the player has not been hurt yet. A mode or submode
-     * switch that makes the wait meaningless ends it on the next tick.
-     */
-    private boolean stillWaitingForDamage() {
-        if (!DAMAGE_WAIT.equals(damageSetting.getValue())) return false;
-        boolean waits = rewound();
-        return waits && mc.thePlayer != null && mc.thePlayer.hurtTime <= 0;
-    }
-
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void onDeclareMotion(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.START) return;
         if (event.player == null || event.player != mc.thePlayer) return;
         if (!isEnabled()) return;
-        if (paused && stillWaitingForDamage()) {
-            // Wait mode claims nothing while it sleeps, so Speed and the rest keep working.
-            return;
-        }
         MotionArbiter.request("Flight", MotionArbiter.PRIORITY_FLIGHT);
     }
 
@@ -450,7 +385,6 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
             player.motionY = 0.0D;
             player.motionZ = 0.0D;
             player.capabilities.isFlying = !custom;
-            paused = false;
             if (custom && packet() && startClipSetting.getValue() && player.onGround) {
                 player.setPosition(player.posX, player.posY + START_CLIP, player.posZ);
             }
@@ -468,19 +402,6 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
                 armNcpChannel();
                 activeNcpMode = ncpSelection();
                 if (NCP_OLD_2.equals(ncpModeSetting.getValue())) beginNcpOld2(player);
-            }
-        }
-
-        // Wait mode: the module stays enabled but does nothing at all, so Speed and vanilla
-        // movement are untouched until the server's damage arrives.
-        if (paused) {
-            if (event.phase != TickEvent.Phase.START) return;
-            if (stillWaitingForDamage()) return;
-            paused = false;
-            MotionArbiter.request("Flight", MotionArbiter.PRIORITY_FLIGHT);
-            boolean fromDamage = DAMAGE_WAIT.equals(damageSetting.getValue());
-            if (rewound()) {
-                startRewound(player, fromDamage);
             }
         }
 
@@ -875,6 +796,7 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
 
         vulcanOnGround = player.onGround;
         if (player.movementInput != null) player.movementInput.sneak = false;
+        MovementInputStack.forceSneak(false);
         player.setSneaking(false);
 
         double[] horizontal = rewoundStrafe(player, VULCAN_STRAFE_SPEED);
@@ -1030,19 +952,29 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
 
     @Override
     public void reset() {
-        paused = false;
         vulcanFlying = false;
         discard();
     }
 
     /**
-     * Captures the position the tick started from, so rewoundEnd can replace whatever vanilla
-     * moved the player with the mode's own movement. Nothing is zeroed here: the hover phases
-     * deliberately let vanilla move the body.
+     * Captures the position the tick started from and advances LiquidBounce's start sequence.
+     * A grounded start sends the damage ritual and, with Wait Until Damage on, then leaves the
+     * tick alone until the health update shows the fall damage landed. The hit and its
+     * knockback therefore resolve before the fly owns the motion; only after that does the
+     * staged start run (0.3 of the base speed, the 0.3999 lift, then Speed). With the toggle
+     * off the ritual tick goes straight to stage 1, the old order. A ritual the server ignores
+     * gives up after
+     * {@link #REWOUND_DAMAGE_TIMEOUT} ticks. An airborne start goes straight to the fly.
+     * rewoundEnd applies whatever stage this leaves behind.
      */
     private void rewoundStart(EntityPlayerSP player) {
         rewoundFlying = false;
         if (!rewoundArmed) {
+            uninstallRewoundInput();
+            return;
+        }
+        if (player.isDead || player.getHealth() <= 0.0F
+                || player.capabilities.isFlying || player.isRiding()) {
             uninstallRewoundInput();
             return;
         }
@@ -1051,207 +983,122 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
         rewoundAnchorX = player.posX;
         rewoundAnchorY = player.posY;
         rewoundAnchorZ = player.posZ;
-        rewoundStartMotionY = player.motionY;
-        rewoundGrounded = player.onGround;
-        if (player.onGround) rewoundGroundY = player.posY;
-        rewoundTicks++;
-        rewoundPhaseTicks++;
+        boolean grounded = player.onGround;
+        if (rewoundSetbackPending) {
+            rewoundSetbackPending = false;
+            rewoundMoveSpeed = ncpBaseMoveSpeed();
+            rewoundBoostTick = Integer.MAX_VALUE;
+        }
+
+        // The ritual only counts once the server actually hurts the player. Until then the
+        // fly leaves the movement alone, so the damage and its knockback land first.
+        if (rewoundWaitingDamage) {
+            double current = player.getHealth() + player.getAbsorptionAmount();
+            rewoundWaitTicks++;
+            if (current >= rewoundHealthBefore - 1.0E-4D
+                    && rewoundWaitTicks < REWOUND_DAMAGE_TIMEOUT) {
+                uninstallRewoundInput();
+                return;
+            }
+            // Damage landed, or the server ignored the ritual: start the staged fly now.
+            rewoundWaitingDamage = false;
+            rewoundStage = 1;
+        }
+
+        switch (rewoundStage) {
+            case 0:
+                if (grounded) {
+                    sendSelfDamage(player);
+                    if (!rewoundWaitDamageSetting.getValue()) {
+                        // Old start order: the ritual goes out and the staged fly begins
+                        // on the next tick.
+                        rewoundStage = 1;
+                        return;
+                    }
+                    rewoundHealthBefore = player.getHealth() + player.getAbsorptionAmount();
+                    rewoundWaitTicks = 0;
+                    rewoundWaitingDamage = true;
+                    uninstallRewoundInput();
+                    return;
+                }
+                rewoundStage = 4;
+                break;
+            case 1:
+                rewoundMoveSpeed = ncpBaseMoveSpeed(0.3D);
+                rewoundMotionY = 0.0D;
+                rewoundMotionSet = true;
+                rewoundStage = 2;
+                break;
+            case 2:
+                rewoundMoveSpeed = rewoundCurrentSpeed(player) * REWOUND_LIFT_SPEED;
+                rewoundMotionY = REWOUND_LIFT;
+                rewoundMotionSet = true;
+                rewoundStage = 3;
+                break;
+            case 3:
+                rewoundMoveSpeed = ncpBaseMoveSpeed() * rewoundSpeedSetting.getValue();
+                rewoundBoostTick = 0;
+                rewoundMotionY = 0.0D;
+                rewoundMotionSet = true;
+                rewoundStage = 4;
+                break;
+            default:
+                double current = rewoundCurrentSpeed(player);
+                rewoundMoveSpeed = current - current / rewoundDecaySetting.getValue();
+                rewoundMotionY = 0.0D;
+                rewoundMotionSet = true;
+                break;
+        }
         rewoundFlying = true;
     }
 
-    /** Runs Rise's per-tick phase switch and lets it decide this tick's movement. */
+    /** Applies this tick's motion from the anchor and requests the short timer boost. */
     private void rewoundEnd(EntityPlayerSP player) {
         if (!rewoundFlying) {
             uninstallRewoundInput();
             return;
         }
 
-        if (rewoundSetback) {
-            rewoundSetback = false;
-            if (rewoundPhase == RewoundPhase.HOVER || rewoundPhase == RewoundPhase.HOVER_RISE) {
-                rewoundPhase = RewoundPhase.FREE;
-                rewoundPhaseTicks = 0;
-                message("Rewound Fly: hover disabler active for 4.5 seconds");
-            }
+        double speed = Math.max(rewoundMoveSpeed, ncpBaseMoveSpeed());
+        double[] horizontal = rewoundStrafe(player, speed);
+        double length = Math.hypot(horizontal[0], horizontal[1]);
+        if (length > 0.0D) {
+            // withStrafe() normalizes the diagonal to one speed, not speed per axis.
+            double scale = speed / length;
+            horizontal[0] *= scale;
+            horizontal[1] *= scale;
+        }
+        double dy = rewoundMotionSet ? rewoundMotionY : player.motionY;
+        rewriteMovement(player, rewoundAnchorX, rewoundAnchorY, rewoundAnchorZ,
+                horizontal[0], dy, horizontal[1], dy);
+        rewoundMotionSet = false;
+
+        if (!rewoundIsGroundWithin(player, REWOUND_GROUND_EPSILON)) {
+            player.setPosition(player.posX, player.posY - REWOUND_GROUND_NUDGE, player.posZ);
         }
 
-        switch (rewoundPhase) {
-            case FLY:
-                rewoundFlyMove(player);
-                break;
-            case WAIT_LAND:
-                rewoundWaitLand(player);
-                break;
-            case DROP:
-                rewoundDrop(player);
-                break;
-            case HOVER_RISE:
-                if (player.motionY <= 0.0D) {
-                    rewoundPhase = RewoundPhase.HOVER;
-                    rewoundFreeze(player);
-                }
-                break;
-            case HOVER:
-                rewoundFreeze(player);
-                if (rewoundPhaseTicks > REWOUND_HOVER_FAIL_TICKS) {
-                    message("Rewound Fly: hover disabler failed, no set-back");
-                    setEnabled(false);
-                }
-                break;
-            case FREE:
-                rewoundDisabler(player);
-                break;
-            default:
-                break;
+        if (rewoundStage >= 3) {
+            TimerArbiter.request("Flight", TimerArbiter.PRIORITY_FLIGHT, rewoundTimerSpeed());
+        } else {
+            TimerArbiter.release("Flight");
         }
-
-        if (!isEnabled() || !rewoundFlying) {
-            uninstallRewoundInput();
-            return;
-        }
-
-        if (rewoundPhase == RewoundPhase.FLY) player.onGround = true;
-        TimerArbiter.request("Flight", TimerArbiter.PRIORITY_FLIGHT, rewoundTimerSpeed());
         uninstallRewoundInput();
     }
 
-    /**
-     * Rise's WAIT_LAND: fall until the ground arrives, or switch to the drop glide once the
-     * player is three blocks below the last position they stood on.
-     */
-    private void rewoundWaitLand(EntityPlayerSP player) {
-        if (rewoundGrounded) {
-            startRewoundFly(player);
-            rewoundFlyMove(player);
-            return;
-        }
-        if (player.posY < rewoundGroundY - REWOUND_DROP_FALL_LIMIT) {
-            rewoundPhase = RewoundPhase.DROP;
-            message("Rewound Fly: drop fly activated");
-        }
+    /** LiquidBounce's currentSpeed: a wall or no input falls back to NCP's base speed. */
+    private double rewoundCurrentSpeed(EntityPlayerSP player) {
+        if (player.isCollidedHorizontally || !isMoving(player)) return ncpBaseMoveSpeed();
+        return rewoundMoveSpeed;
+    }
+
+    /** LiquidBounce's isGroundWithin(1e-4), using the same collision query as NCP. */
+    private static boolean rewoundIsGroundWithin(EntityPlayerSP player, double distance) {
+        return !player.worldObj.getCollidingBoundingBoxes(player,
+                player.getEntityBoundingBox().offset(0.0D, -distance, 0.0D)).isEmpty();
     }
 
     /**
-     * Rise's d(): the staged fly. Stage 0 flies at the allowed distance, stage 1 lifts off
-     * with 0.3999 and multiplies that distance by Lift-off, stage 2 and later fly at Speed.
-     * The speed decays by Friction unless Always Boost is on, and Vanilla Kick Bypass drops
-     * the player 0.04 every fortieth tick.
-     */
-    private void rewoundFlyMove(EntityPlayerSP player) {
-        double allowed = ncpAllowedHorizontalDistance(player);
-        double vanillaY = (rewoundStartMotionY - 0.08D) * 0.98D;
-        double dy = vanillaY;
-        double motionY = vanillaY;
-
-        switch (rewoundStage) {
-            case 0:
-                rewoundMoveSpeed = allowed;
-                if (rewoundGrounded && vanillaY > 0.0D) {
-                    // Rise's predictedMotion(0): the fall a standstill player would get.
-                    dy = (0.0D - 0.08D) * 0.98D;
-                    motionY = dy;
-                }
-                break;
-            case 1:
-                if (rewoundGrounded) {
-                    motionY = REWOUND_JUMP_MOTION;
-                    dy = motionY;
-                    rewoundMoveSpeed = allowed * rewoundLiftOffSetting.getValue();
-                    rewoundBoosted = true;
-                    rewoundBoostTick = rewoundTicks;
-                } else {
-                    dy = rewoundGlide();
-                    motionY = 0.0D;
-                }
-                break;
-            case 2:
-                if (rewoundBoosted || rewoundAlwaysBoostSetting.getValue()) {
-                    rewoundMoveSpeed = rewoundSpeedSetting.getValue();
-                }
-                dy = rewoundGlide();
-                motionY = 0.0D;
-                break;
-            default:
-                dy = rewoundGlide();
-                motionY = 0.0D;
-                break;
-        }
-
-        rewoundStage++;
-        boolean moving = isMoving(player);
-        if (!(rewoundAlwaysBoostSetting.getValue()
-                || (moving && !player.isCollidedHorizontally))) {
-            rewoundMoveSpeed = Math.min(rewoundMoveSpeed, allowed);
-        }
-        if (rewoundKickBypassSetting.getValue() && rewoundStage > 2
-                && rewoundTicks % REWOUND_KICK_BYPASS_INTERVAL == 0) {
-            motionY = 0.0D;
-            dy = REWOUND_KICK_BYPASS_Y;
-        }
-
-        double speed = moving ? Math.max(rewoundMoveSpeed, allowed) : 0.0D;
-        double yaw = ncpDirection(player);
-        rewriteMovement(player, rewoundAnchorX, rewoundAnchorY, rewoundAnchorZ,
-                -Math.sin(yaw) * speed, dy, Math.cos(yaw) * speed, motionY);
-    }
-
-    /**
-     * Rise's e(): Always Boost pins stage 2 and later to Speed; otherwise the speed loses a
-     * Friction-th of itself every tick. The fall is a fixed -1.0E-6, not gravity.
-     */
-    private double rewoundGlide() {
-        if (rewoundAlwaysBoostSetting.getValue()) {
-            if (rewoundStage >= 2) rewoundMoveSpeed = rewoundSpeedSetting.getValue();
-        } else {
-            rewoundMoveSpeed -= rewoundMoveSpeed / rewoundFrictionSetting.getValue();
-        }
-        return REWOUND_FALL_MOTION;
-    }
-
-    /** Rise's DROP phase: hold the Y still and glide at Drop Speed. */
-    private void rewoundDrop(EntityPlayerSP player) {
-        double speed = isMoving(player) ? rewoundDropSpeedSetting.getValue() : 0.0D;
-        double yaw = ncpDirection(player);
-        rewriteMovement(player, rewoundAnchorX, rewoundAnchorY, rewoundAnchorZ,
-                -Math.sin(yaw) * speed, 0.0D, Math.cos(yaw) * speed, 0.0D);
-    }
-
-    /**
-     * Rise's FREE phase after a set-back: half the disabler speed up or down, the full speed
-     * horizontally, and after 90 ticks the mode switches itself off.
-     */
-    private void rewoundDisabler(EntityPlayerSP player) {
-        double speed = rewoundDisablerSpeedSetting.getValue();
-        double dy;
-        if (mc.gameSettings.keyBindJump.isKeyDown()) {
-            dy = speed / 2.0D;
-        } else if (mc.gameSettings.keyBindSneak.isKeyDown()) {
-            dy = -speed / 2.0D;
-        } else {
-            dy = 0.0D;
-        }
-
-        double horizontal = isMoving(player) ? speed : 0.0D;
-        double yaw = ncpDirection(player);
-        rewriteMovement(player, rewoundAnchorX, rewoundAnchorY, rewoundAnchorZ,
-                -Math.sin(yaw) * horizontal, dy, Math.cos(yaw) * horizontal, dy);
-
-        if (rewoundPhaseTicks >= REWOUND_DISABLER_TICKS) {
-            message("Rewound Fly: hover disabler ended");
-            setEnabled(false);
-        }
-    }
-
-    /** Rise's f(): cancels the tick's movement entirely. */
-    private void rewoundFreeze(EntityPlayerSP player) {
-        player.setPosition(rewoundAnchorX, rewoundAnchorY, rewoundAnchorZ);
-        player.motionX = 0.0D;
-        player.motionY = 0.0D;
-        player.motionZ = 0.0D;
-    }
-
-    /**
-     * Replays the tick from its anchor with the mode's delta, which is what Rise's MoveEvent
+     * Replays the tick from its anchor with the mode's delta, which is what a movement event
      * does to the movement handed to moveEntity. motionY is the value the mode left in the
      * player's motion, so a collision can still clear it the way vanilla would.
      */
@@ -1271,21 +1118,21 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
                 || player.movementInput.moveStrafe != 0.0F;
     }
 
-    /** Rise's PreMotion timer: Damage, Boost, Glide or vanilla depending on the phase. */
+    /**
+     * LiquidBounce's requestTimer: Timer adds a 1.0766 base rate, and Boost Timer ramps down
+     * to that base over Boost Ticks. A set-back parks boostTick at MAX_VALUE, which skips the
+     * ramp until the fly restarts.
+     */
     private float rewoundTimerSpeed() {
-        if (rewoundPhase == RewoundPhase.FLY) {
-            if (rewoundBoosted && (rewoundTicks - rewoundBoostTick) * 50L
-                    < Math.round(rewoundBoostDurationSetting.getValue())) {
-                return (float) rewoundBoostTimerSetting.getValue();
-            }
-            return (float) (rewoundStage < 2
-                    ? rewoundDamageTimerSetting.getValue()
-                    : rewoundGlideTimerSetting.getValue());
+        float normal = rewoundTimerSetting.getValue() ? REWOUND_TIMER_BASE : 1.0F;
+        float boostTimer = (float) rewoundBoostTimerSetting.getValue();
+        float boostTicks = (float) rewoundBoostTicksSetting.getValue();
+        float speed = normal;
+        if (rewoundBoostTick < boostTicks && boostTimer > normal) {
+            speed = boostTimer - (boostTimer - normal) * rewoundBoostTick / boostTicks;
         }
-        if (rewoundPhase == RewoundPhase.DROP) {
-            return (float) rewoundGlideTimerSetting.getValue();
-        }
-        return 1.0F;
+        if (rewoundBoostTick < Integer.MAX_VALUE) rewoundBoostTick++;
+        return speed;
     }
 
     /** Rise's NCP base speed: 0.2873 scaled by Speed and Slowness. */
@@ -1305,8 +1152,8 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
     }
 
     /**
-     * Rise's directional strafe. The input flags are the raw key presses, so opposing keys
-     * cancel exactly like Rise's untransformed input.
+     * LiquidBounce's straight movement. The input flags are the raw key presses, so opposing
+     * keys cancel exactly like the untransformed input.
      */
     private double[] rewoundStrafe(EntityPlayerSP player, double speed) {
         boolean forwards = forwards();
@@ -1342,34 +1189,21 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
     }
 
     /**
-     * Rise's DamageUtil.damagePlayer(POSITION, step, pairs, onGround = true, hurtTime = false):
-     * pairs of climb-and-return position-look packets at the current rotation, then a grounded
-     * C03. Rise's POSITION variant uses the look packet rather than the position-only packet.
+     * LiquidBounce's selfDamage(): pairs of position-only packets 0.425 apart, with the last
+     * return packet carrying the ground flag. It uses the same 3.0-block fall distance.
      */
-    private void sendPositionDamage(EntityPlayerSP player, double step, int pairs) {
+    private void sendSelfDamage(EntityPlayerSP player) {
         if (mc.getNetHandler() == null) return;
-
+        int iterations = (int) Math.ceil(REWOUND_DAMAGE_DEPTH / REWOUND_DAMAGE_OFFSET);
         double x = player.posX;
         double y = player.posY;
         double z = player.posZ;
-        float yaw = player.rotationYaw;
-        float pitch = player.rotationPitch;
-        for (int i = 0; i < pairs; i++) {
-            mc.getNetHandler().addToSendQueue(new C03PacketPlayer.C06PacketPlayerPosLook(
-                    x, y + step, z, yaw, pitch, false));
-            mc.getNetHandler().addToSendQueue(new C03PacketPlayer.C06PacketPlayerPosLook(
-                    x, y, z, yaw, pitch, false));
+        for (int i = 0; i <= iterations; i++) {
+            mc.getNetHandler().addToSendQueue(new C03PacketPlayer.C04PacketPlayerPosition(
+                    x, y + REWOUND_DAMAGE_OFFSET, z, false));
+            mc.getNetHandler().addToSendQueue(new C03PacketPlayer.C04PacketPlayerPosition(
+                    x, y, z, i == iterations));
         }
-        mc.getNetHandler().addToSendQueue(new C03PacketPlayer(true));
-    }
-
-    /** Rise's MoveUtil.fallDistanceForDamage(): 3.0 plus one per Jump Boost level. */
-    private static double rewoundFallDistanceForDamage(EntityPlayerSP player) {
-        double depth = REWOUND_DAMAGE_DEPTH;
-        if (player.isPotionActive(Potion.jump)) {
-            depth += player.getActivePotionEffect(Potion.jump).getAmplifier() + 1;
-        }
-        return depth;
     }
 
     /** Drops this module's timer claim; the next ClientTick END applies whatever remains. */
@@ -1377,95 +1211,28 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
         TimerArbiter.release("Flight");
     }
 
-    /**
-     * Rise's RewoundFlyMode.onEnable: standing still enters the hover disabler (jumping first
-     * when grounded, so the server has a fall to correct), moving in the air waits to land,
-     * and moving on the ground starts the fly immediately.
-     */
+    /** Arms the fly. The first grounded tick sends the ritual from rewoundStart. */
     private void startRewound(EntityPlayerSP player) {
-        startRewound(player, false);
-    }
-
-    /**
-     * Wait mode's hit is the trigger, so fromDamage skips the standing-still hover disabler
-     * and starts the fly (or the wait-to-land fall) directly, like DamageFly's Wait.
-     */
-    private void startRewound(EntityPlayerSP player, boolean fromDamage) {
         resetRewound();
-        if (player.isDead || player.getHealth() <= 0.0F) return;
-        if (!fromDamage && DAMAGE_WAIT.equals(damageSetting.getValue())
-                && player.hurtTime <= 0) {
-            // Wait mode pauses the module, still enabled, until real damage arrives.
-            paused = true;
-            message("Rewound Fly: waiting for damage");
-            return;
-        }
+        if (player == null || player.isDead || player.getHealth() <= 0.0F) return;
+        rewoundEntityId = player.getEntityId();
         rewoundArmed = true;
-
-        if (!fromDamage && !isMoving(player)) {
-            rewoundPhase = player.onGround ? RewoundPhase.HOVER_RISE : RewoundPhase.HOVER;
-            if (rewoundPhase == RewoundPhase.HOVER_RISE) player.jump();
-            message("Rewound Fly: hover disabler, stay still until you are set back");
-        } else if (!player.onGround) {
-            rewoundPhase = RewoundPhase.WAIT_LAND;
-            disableRewoundSpeed();
-        } else {
-            startRewoundFly(player);
-        }
-    }
-
-    /** Rise's hu(): stop Speed, arm the fly, and send the ritual that farms the fall damage. */
-    private void startRewoundFly(EntityPlayerSP player) {
-        rewoundPhase = RewoundPhase.FLY;
-        rewoundStage = 0;
-        disableRewoundSpeed();
-
-        // Self farms the fall damage with the ritual; Wait was armed by a real hit.
-        if (!DAMAGE_SELF.equals(damageSetting.getValue())) return;
-        int pairs = (int) Math.ceil(rewoundFallDistanceForDamage(player) / REWOUND_DAMAGE_STEP);
-        if (rewoundGrounded || player.onGround) {
-            sendPositionDamage(player, REWOUND_DAMAGE_STEP, pairs);
-        }
-    }
-
-    /** Rise's hC(): Speed is switched off while Rewound flies, and restored on the way out. */
-    private void disableRewoundSpeed() {
-        if (rewoundSpeedModule != null || TwoCrit.INSTANCE == null
-                || TwoCrit.INSTANCE.moduleManager == null) {
-            return;
-        }
-        Module speed = TwoCrit.INSTANCE.moduleManager.getModule("Speed");
-        if (speed != null && speed.isEnabled()) {
-            speed.setEnabled(false);
-            rewoundSpeedModule = speed;
-        }
-    }
-
-    private void restoreRewoundSpeed() {
-        if (rewoundSpeedModule == null) return;
-        rewoundSpeedModule.setEnabled(true);
-        rewoundSpeedModule = null;
-    }
-
-    /** Rise's status text, printed to chat. */
-    private static void message(String text) {
-        Minecraft mc = Minecraft.getMinecraft();
-        if (mc.ingameGUI == null) return;
-        mc.ingameGUI.getChatGUI().printChatMessage(new ChatComponentText(text));
+        installRewoundInput();
     }
 
     private void resetRewound() {
         rewoundArmed = false;
         rewoundFlying = false;
-        rewoundSetback = false;
-        rewoundPhase = RewoundPhase.HOVER;
         rewoundStage = 0;
-        rewoundTicks = 0;
-        rewoundPhaseTicks = 0;
-        rewoundBoosted = false;
-        rewoundBoostTick = 0;
         rewoundMoveSpeed = 0.0D;
-        restoreRewoundSpeed();
+        rewoundMotionY = 0.0D;
+        rewoundMotionSet = false;
+        rewoundBoostTick = Integer.MAX_VALUE;
+        rewoundSetbackPending = false;
+        rewoundWaitingDamage = false;
+        rewoundHealthBefore = 0.0D;
+        rewoundWaitTicks = 0;
+        rewoundEntityId = -1;
         uninstallRewoundInput();
         releaseTimer();
     }
@@ -1485,8 +1252,8 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
     }
 
     /**
-     * Samples the direction keys directly and clears sneak, which is what Rise's input event
-     * leaves behind: full-speed input even while the sneak key is held.
+     * Samples the direction keys directly and clears sneak, which is what the Rewound input
+     * layer leaves behind: full-speed input even while the sneak key is held.
      */
     private static final class RewoundInput extends MovementInput {
 
@@ -1551,13 +1318,28 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
 
     @Override
     public String getTag() {
-        String mode = modeSetting.getDisplayValue();
-        return paused ? mode + " (waiting)" : mode;
+        return modeSetting.getDisplayValue();
+    }
+
+    /**
+     * Flight only starts from the ground. Turning it on in the air leaves it off and says why
+     * in chat, so no mode has to cope with an airborne start.
+     */
+    @Override
+    public void setEnabled(boolean enabled) {
+        if (enabled && !isEnabled()) {
+            EntityPlayerSP player = mc.thePlayer;
+            if (player != null && !player.onGround) {
+                CommandManager.sendMessage(
+                        "\u00a7c[Flight] You must be on the ground to fly.");
+                return;
+            }
+        }
+        super.setEnabled(enabled);
     }
 
     @Override
     public void onEnable() {
-        paused = false;
         wasFlying = mc.thePlayer != null && mc.thePlayer.capabilities.isFlying;
         packetFlying = false;
         spoofTicks = 0;
@@ -1607,7 +1389,6 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
 
     @Override
     public void onDisable() {
-        paused = false;
         packetFlying = false;
         vulcanFlying = false;
         vulcanHolding = false;
@@ -1654,12 +1435,21 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
         if (movement != packet) event.replace(movement);
     }
 
-    /** Inbound: Rewound's set-back flag and NCP clip's teleport cancel. */
+    /** Inbound: Rewound's velocity cancel and set-back reset, plus NCP clip's teleport cancel. */
     private void onInbound(PacketBus.Event event) {
         Packet packet = event.packet();
+        // During the ritual wait the knockback belongs to the damage, not to the fly, so it
+        // is delivered instead of cancelled.
+        if (rewoundArmed && !rewoundWaitingDamage && rewoundEntityId != -1
+                && packet instanceof S12PacketEntityVelocity
+                && ((S12PacketEntityVelocity) packet).getEntityID() == rewoundEntityId) {
+            // LiquidBounce cancels the server's knockback while the fly owns the motion.
+            event.cancel();
+        }
         if (rewoundArmed && packet instanceof S08PacketPlayerPosLook) {
-            // Rise's TeleportEvent: a set-back is exactly what the hover disabler waits for.
-            rewoundSetback = true;
+            // This runs on Netty's event loop. Hand the reset to the client tick instead of
+            // writing the fly's fields from here.
+            rewoundSetbackPending = true;
         }
         if (ncpArmed && ncpTeleport && packet instanceof S08PacketPlayerPosLook) {
             // Rise's TeleportEvent cancel in Latest NCP Clip.
@@ -1681,7 +1471,7 @@ public class Flight extends Module implements PacketHoldCoordinator.Holder {
     @SubscribeEvent
     public void onStrideRenderTick(TickEvent.RenderTickEvent event) {
         if (event.phase == TickEvent.Phase.START) {
-            if (!isEnabled() || paused || !strideSetting.getValue()) return;
+            if (!isEnabled() || !strideSetting.getValue()) return;
             EntityPlayerSP player = mc.thePlayer;
             if (player == null) return;
 

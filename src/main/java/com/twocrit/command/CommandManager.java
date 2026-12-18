@@ -79,14 +79,14 @@ public class CommandManager {
 
         if (boundChannel != null && boundChannel.isActive()) {
             try {
-                boundChannel.pipeline().remove("twocrit_chat");
+                boundChannel.pipeline().remove("lolcheats_chat");
             } catch (Exception ignored) {
             }
         }
         boundChannel = channel;
-        if (channel.pipeline().get("twocrit_chat") != null) return;
+        if (channel.pipeline().get("lolcheats_chat") != null) return;
         try {
-            channel.pipeline().addBefore("packet_handler", "twocrit_chat", new MessageInterceptHandler());
+            channel.pipeline().addBefore("packet_handler", "lolcheats_chat", new MessageInterceptHandler());
         } catch (Exception ignored) {
         }
     }

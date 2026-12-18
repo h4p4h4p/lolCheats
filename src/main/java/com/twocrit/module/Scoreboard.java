@@ -46,7 +46,7 @@ public class Scoreboard extends Module {
     private boolean previousRenderObjective = true;
 
     public Scoreboard() {
-        super("Scoreboard", Category.RENDER);
+        super("Scoreboard", Category.VISUALS);
         replaceTextSetting.setGroup(REPLACE_GROUP);
         replacementSetting.setGroup(REPLACE_GROUP);
         settings.add(renderSetting);

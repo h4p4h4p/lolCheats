@@ -53,7 +53,7 @@ public class Trajectories extends Module {
     private final Minecraft mc = Minecraft.getMinecraft();
 
     public Trajectories() {
-        super("Trajectories", Category.RENDER);
+        super("Trajectories", Category.VISUALS);
         settings.add(colorSetting);
         settings.add(thicknessSetting);
         settings.add(hitMarkerSetting);

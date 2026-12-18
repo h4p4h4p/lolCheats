@@ -41,7 +41,7 @@ public class Fullbright extends Module {
     private PotionEffect nightVisionEffect;
 
     public Fullbright() {
-        super("Fullbright", Category.RENDER);
+        super("Fullbright", Category.VISUALS);
         settings.add(modeSetting);
         settings.add(gammaSetting);
         MinecraftForge.EVENT_BUS.register(this);

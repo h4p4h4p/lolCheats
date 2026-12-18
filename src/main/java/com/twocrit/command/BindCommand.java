@@ -2,7 +2,7 @@ package com.twocrit.command;
 
 import com.twocrit.TwoCrit;
 import com.twocrit.module.Module;
-import org.lwjgl.input.Keyboard;
+import com.twocrit.util.BindKeys;
 
 import java.util.Locale;
 
@@ -14,7 +14,7 @@ public class BindCommand extends ChatCommand {
 
     @Override
     public String getUsage() {
-        return "%bind add <module> <key> <toggle|hold> | %bind del <module>";
+        return "%bind add <module> <key|MB3|MB4|MB5> <toggle|hold> | %bind del <module>";
     }
 
     @Override
@@ -32,22 +32,28 @@ public class BindCommand extends ChatCommand {
             }
             Module module = findModule(args[1]);
             if (module == null) return;
+            if (!module.canBind()) {
+                CommandManager.sendMessage("\u00a7c" + module.getName()
+                        + " cannot be bound.");
+                return;
+            }
 
             String mode = args[3].toLowerCase(Locale.ROOT);
             if (!mode.equals("toggle") && !mode.equals("hold")) {
                 showUsage();
                 return;
             }
-            int key = Keyboard.getKeyIndex(args[2].toUpperCase(Locale.ROOT));
-            if (key == Keyboard.KEY_NONE) {
-                CommandManager.sendMessage("\u00a7cInvalid key: " + args[2]);
+            int key = BindKeys.parse(args[2]);
+            if (!BindKeys.isBound(key)) {
+                CommandManager.sendMessage("\u00a7cInvalid key: " + args[2]
+                        + " (keyboard key, MB3, MB4 or MB5)");
                 return;
             }
 
             module.setKey(key);
             module.setHoldBind(mode.equals("hold"));
             CommandManager.sendMessage("\u00a7a" + module.getName() + "\u00a77 bound to \u00a7a["
-                    + Keyboard.getKeyName(key) + "]\u00a77 (" + mode + ")");
+                    + BindKeys.name(key) + "]\u00a77 (" + mode + ")");
             TwoCrit.scheduleSave();
             return;
         }

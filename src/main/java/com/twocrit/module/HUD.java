@@ -5,10 +5,8 @@ import com.twocrit.gui.Theme;
 import com.twocrit.settings.BooleanSetting;
 import com.twocrit.settings.ColorSetting;
 import com.twocrit.settings.ModeSetting;
-import com.twocrit.settings.SelectSetting;
 import com.twocrit.settings.Setting;
 import com.twocrit.settings.SliderSetting;
-import com.twocrit.settings.StringSetting;
 
 public class HUD extends Module {
 
@@ -24,27 +22,13 @@ public class HUD extends Module {
     public static final String ANIMATION_DROP = "Drop";
     public static final String ANIMATION_POP = "Pop";
 
-    private static final String GENERAL_GROUP = "General";
-    /** Stable option names for the HUD element whitelist and its config migration. */
-    public static final String ELEMENT_HOTKEYS = "Hotkeys";
-    public static final String ELEMENT_FPS = "FPS Counter";
-    public static final String ELEMENT_BPS = "BPS Counter";
-    public static final String ELEMENT_PING = "Ping";
-    public static final String ELEMENT_TPS = "TPS";
-    public static final String ELEMENT_ARMOR = "Armor";
-    public static final String ELEMENT_POTIONS = "Potions";
-    public static final String ELEMENT_KEYSTROKES = "Keystrokes";
+    /** Which menu screen the GUI key and the clickgui command open. */
+    public static final String GUI_STYLE_CLICKGUI = "ClickGUI";
+    public static final String GUI_STYLE_IMGUI = "ImGui";
+
     private static final String APPEARANCE_GROUP = "Appearance";
     private static final String SPACE_NAMES_GROUP = "Space Names";
 
-    private final BooleanSetting watermarkSetting = new BooleanSetting("Watermark", true);
-    private final StringSetting watermarkTextSetting =
-            new StringSetting("Watermark Text", "").withPlaceholder("default");
-    /** Whitelist of optional HUD elements; only selected entries are shown. */
-    private final SelectSetting elementsSetting = new SelectSetting("Elements", new String[]{
-            ELEMENT_HOTKEYS, ELEMENT_FPS, ELEMENT_BPS, ELEMENT_PING,
-            ELEMENT_TPS, ELEMENT_ARMOR, ELEMENT_POTIONS, ELEMENT_KEYSTROKES
-    });
     private final ModeSetting panelModeSetting = new ModeSetting("Background",
             new String[]{PANEL_MODE_PANEL, PANEL_MODE_NONE}, 0);
     private final SliderSetting bgDimSetting = new SliderSetting("BG Darkness", "BG Dim", 60, 0, 100, 5);
@@ -54,6 +38,8 @@ public class HUD extends Module {
             new BooleanSetting("Space Module Names", true);
     /** The one accent every menu row, HUD line and ESP uses; edited with the ClickGUI's colour row. */
     private final ColorSetting accentSetting = new ColorSetting("Accent", 0xFFF0A612);
+    private final ModeSetting guiStyleSetting = new ModeSetting("GUI Style",
+            new String[]{GUI_STYLE_CLICKGUI, GUI_STYLE_IMGUI}, 0);
     private final ModeSetting animationSetting = new ModeSetting("Animation",
             new String[]{ANIMATION_NONE, ANIMATION_FADE, ANIMATION_SCALE, ANIMATION_SLIDE,
                     ANIMATION_SLIDE_RIGHT, ANIMATION_DROP, ANIMATION_POP}, 0);
@@ -64,13 +50,12 @@ public class HUD extends Module {
             new SliderSetting("GUI Scale", 100, 80, 150, 5);
 
     public HUD() {
-        super("HUD", Category.RENDER);
+        super("HUD", Category.VISUALS);
 
-        watermarkSetting.setGroup(GENERAL_GROUP);
-        watermarkTextSetting.setGroup(GENERAL_GROUP);
         panelModeSetting.setGroup(APPEARANCE_GROUP);
         bgDimSetting.setGroup(APPEARANCE_GROUP);
         accentSetting.setGroup(APPEARANCE_GROUP);
+        guiStyleSetting.setGroup(APPEARANCE_GROUP);
         animationSetting.setGroup(APPEARANCE_GROUP);
         animationTimeSetting.setGroup(APPEARANCE_GROUP);
         guiScaleSetting.setGroup(APPEARANCE_GROUP);
@@ -82,12 +67,10 @@ public class HUD extends Module {
 
         // Keep grouped settings next to each other: the ClickGUI folds a run of rows sharing
         // a group title into one dropdown.
-        settings.add(watermarkSetting);
-        settings.add(watermarkTextSetting);
-        settings.add(elementsSetting);
         settings.add(panelModeSetting);
         settings.add(bgDimSetting);
         settings.add(accentSetting);
+        settings.add(guiStyleSetting);
         settings.add(animationSetting);
         settings.add(animationTimeSetting);
         settings.add(guiScaleSetting);
@@ -107,6 +90,11 @@ public class HUD extends Module {
     /** Writes an accent back into the setting, used by the %color command and config loading. */
     public void setAccentValue(int argb) {
         accentSetting.setValue(0xFF000000 | (argb & 0xFFFFFF));
+    }
+
+    /** The screen the GUI key opens: the column menu or the ImGui list. */
+    public String getGuiStyle() {
+        return guiStyleSetting.getValue();
     }
 
     /** The ClickGUI opening animation; None is the original instant appearance. */
@@ -131,16 +119,6 @@ public class HUD extends Module {
         return module instanceof HUD ? (HUD) module : null;
     }
 
-    public boolean shouldShowWatermark() {
-        return watermarkSetting.getValue();
-    }
-
-    /** Custom watermark text; empty means keep the default name and version line. */
-    public String getWatermarkText() {
-        String text = watermarkTextSetting.getValue();
-        return text == null ? "" : text.trim();
-    }
-
     /** True when the ClickGUI and HUD draw setting names with spaces. */
     public boolean shouldSpaceSettingNames() {
         return spaceSettingNamesSetting.getValue();
@@ -149,39 +127,6 @@ public class HUD extends Module {
     /** True when module rows draw camel-case names with spaces. */
     public boolean shouldSpaceModuleNames() {
         return spaceModuleNamesSetting.getValue();
-    }
-
-    /** The hotkey list, formerly the Keybind Viewer module. */
-    public boolean shouldShowHotkeys() {
-        return elementsSetting.isSelected(ELEMENT_HOTKEYS);
-    }
-
-    public boolean shouldShowFps() {
-        return elementsSetting.isSelected(ELEMENT_FPS);
-    }
-
-    public boolean shouldShowBps() {
-        return elementsSetting.isSelected(ELEMENT_BPS);
-    }
-
-    public boolean shouldShowPing() {
-        return elementsSetting.isSelected(ELEMENT_PING);
-    }
-
-    public boolean shouldShowTps() {
-        return elementsSetting.isSelected(ELEMENT_TPS);
-    }
-
-    public boolean shouldShowArmor() {
-        return elementsSetting.isSelected(ELEMENT_ARMOR);
-    }
-
-    public boolean shouldShowPotions() {
-        return elementsSetting.isSelected(ELEMENT_POTIONS);
-    }
-
-    public boolean shouldShowKeystrokes() {
-        return elementsSetting.isSelected(ELEMENT_KEYSTROKES);
     }
 
     /**
@@ -198,7 +143,6 @@ public class HUD extends Module {
 
     @Override
     public boolean isSettingVisible(Setting setting) {
-        if (setting == watermarkTextSetting) return watermarkSetting.getValue();
         if (setting == animationTimeSetting) {
             return !ANIMATION_NONE.equals(animationSetting.getValue());
         }

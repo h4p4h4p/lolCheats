@@ -29,7 +29,12 @@ import java.util.Map;
  */
 public final class MotionArbiter {
 
-    /** Flight is an explicit request to fly, so it outranks everything else. */
+    /**
+     * Freecam outranks everything: the camera is away from the body, so no movement module may
+     * move it on the server's side.
+     */
+    public static final int PRIORITY_FREECAM = 110;
+    /** Flight is an explicit request to fly, so it outranks the walking modules. */
     public static final int PRIORITY_FLIGHT = 100;
     /** LongJump launches the player on purpose and rewrites the position, so it comes next. */
     public static final int PRIORITY_LONG_JUMP = 90;

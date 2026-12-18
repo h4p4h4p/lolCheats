@@ -25,7 +25,7 @@ import java.util.Arrays;
 
 /**
  * Shared ESP rendering: matrices, projection, 2D batching and the 3D, Fake2D and Skeleton
- * bodies. ESP and BlockESP all go through this class, so a mode is implemented
+ * bodies. ESP, ChestESP and BedESP all go through this class, so a mode is implemented
  * once and cannot drift between modules.
  *
  * <p>The model-view and projection matrices are multiplied once per frame. Projection then
@@ -80,7 +80,7 @@ public final class EspRenderer {
     }
 
     /**
-     * Captures the matrices once for this world-render event. ESP and BlockESP both call
+     * Captures the matrices once for this world-render event. ESP, ChestESP and BedESP all call
      * this with the same event object, so the second call reuses the first capture.
      */
     public static boolean beginFrame(Object token) {
@@ -176,7 +176,7 @@ public final class EspRenderer {
 
     /**
      * Projects all eight corners of an arbitrary world box and returns the enclosing rectangle.
-     * BlockESP uses this for beds and their merged halves.
+     * BedESP uses this for beds and their merged halves.
      */
     public static boolean projectBox(AxisAlignedBB box, float[] out) {
         if (box == null || out == null || out.length < 4 || !matricesReady) return false;
@@ -219,7 +219,7 @@ public final class EspRenderer {
 
     /**
      * Projects one world point to scaled GUI coordinates with a top-left origin, using the
-     * same camera-relative matrices the box projection reads. Esp and Nametags anchor their
+           * same camera-relative matrices the box projection reads. PlayerESP and Nametags anchor their
      * labels to points above a player's head.
      */
     public static boolean projectPoint(double worldX, double worldY, double worldZ, float[] out) {
@@ -247,7 +247,7 @@ public final class EspRenderer {
 
     /**
      * Full world-mode entry point. fillAlpha controls the 3D fill; the outline uses the
-     * color's alpha, the style ESP and BlockESP share.
+     * color's alpha, the style ESP, ChestESP and BedESP share.
      */
     public static void renderWorld(Entity entity, String mode, int color, boolean throughWalls,
                                    boolean corners, float partialTicks, int fillAlpha) {
@@ -269,7 +269,7 @@ public final class EspRenderer {
                     - entity.posY;
             double oz = entity.lastTickPosZ + (entity.posZ - entity.lastTickPosZ) * partialTicks
                     - entity.posZ;
-            // Only the padded hitbox is ESP's own; the box body is the shared one BlockESP
+            // Only the padded hitbox is ESP's own; the box body is the shared one ChestESP and BedESP
             // draws, so the two 3D styles cannot drift apart.
             renderWorldBox(new AxisAlignedBB(
                     bb.minX + ox - BOX_PADDING, bb.minY + oy - BOX_PADDING,
@@ -304,7 +304,7 @@ public final class EspRenderer {
     }
 
     /**
-     * Draws an arbitrary world box in 3D or Fake2D. ESP and BlockESP use this so every module
+     * Draws an arbitrary world box in 3D or Fake2D. ESP, ChestESP and BedESP use this so every module
      * shares the same geometry and GL setup.
      */
     public static void renderWorldBox(AxisAlignedBB box, String mode, int color,

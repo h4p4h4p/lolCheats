@@ -14,9 +14,9 @@ buildscript {
 apply plugin: "java"
 apply plugin: "net.minecraftforge.gradle.forge"
 
-version = "0.4-beta"
-group = "com.twocrit"
-archivesBaseName = "twocrit"
+version = "0.5"
+group = "com.lolcheats"
+archivesBaseName = "lolcheats"
 
 sourceCompatibility = targetCompatibility = JavaVersion.VERSION_1_8
 compileJava.options.encoding = "UTF-8"

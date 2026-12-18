@@ -11,7 +11,6 @@ import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
-import net.minecraft.client.renderer.entity.RenderPlayer;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.player.EntityPlayer;
@@ -38,8 +37,15 @@ import org.lwjgl.util.glu.Project;
 public class Viewmodel extends Module {
 
     public static final String ANIMATION_STANDARD = "Standard";
+    public static final String ANIMATION_V18 = "1.8";
+    public static final String ANIMATION_V17 = "1.7";
+    public static final String ANIMATION_SLIDE = "Slide";
+    public static final String ANIMATION_XIV = "XIV";
+    public static final String ANIMATION_EXHIBITION = "Exhibition";
+    public static final String ANIMATION_OLD_EXHIBITION = "Old Exhibition";
+    public static final String ANIMATION_WINGY = "Wingy";
+    public static final String ANIMATION_HIT = "Hit";
     public static final String ANIMATION_SPIN = "Spin";
-    public static final String ANIMATION_STAB = "Stab";
 
     public static final String ASPECT_AUTO = "Auto";
     public static final String ASPECT_WIDE = "16:9";
@@ -50,14 +56,15 @@ public class Viewmodel extends Module {
     private static final float HAND_PIVOT_Y = -0.52F;
     private static final float HAND_PIVOT_Z = -0.72F;
 
-    /** Milliseconds for one full turn of the item in Spin. */
-    private static final double SPIN_PERIOD_MS = 2000.0D;
-
     /** Sprinting's movement-speed boost, and the resulting FOV factor of (1.3 + 1) / 2. */
     private static final float SPRINT_SPEED_BOOST = 1.15F;
 
+    // ModeSetting stores the mode name. ConfigManager maps the old names and indexes, so a
+    // saved Stab opens Hit and a saved Flip opens Spin.
     private final ModeSetting animationSetting = new ModeSetting("Animations",
-            new String[]{ANIMATION_STANDARD, ANIMATION_SPIN, ANIMATION_STAB}, 0);
+            new String[]{ANIMATION_STANDARD, ANIMATION_HIT, ANIMATION_V18, ANIMATION_V17,
+                    ANIMATION_SLIDE, ANIMATION_XIV, ANIMATION_EXHIBITION,
+                    ANIMATION_OLD_EXHIBITION, ANIMATION_WINGY, ANIMATION_SPIN}, 0);
     private final SliderSetting sizeSetting =
             new SliderSetting("Size", 1.0, 0.5, 2.0, 0.05);
     private final BooleanSetting blockhittingSetting = new BooleanSetting("Block Hitting", "Blockhitting", true);
@@ -86,7 +93,7 @@ public class Viewmodel extends Module {
     private final Minecraft mc = Minecraft.getMinecraft();
 
     public Viewmodel() {
-        super("Viewmodel", Category.RENDER);
+        super("Viewmodel", Category.VISUALS);
         // Settings with the same group and declared next to each other collect into one
         // collapsible dropdown in the ClickGUI.
         xSetting.setGroup("Hand Offsets");
@@ -121,19 +128,39 @@ public class Viewmodel extends Module {
         boolean blockhit = blockhittingActive();
         ItemStack held = mc.thePlayer.getHeldItem();
         boolean spin = isSpin() && held != null;
-        // Stab only changes how a sword is held; every other item keeps the vanilla hand.
-        boolean stab = isStab() && isSword(held);
-        if (!hasVisualCustomization() && !blockhit && !spin && !stab) return;
+        // Hit only changes how a sword is held; every other item keeps the vanilla hand.
+        boolean hit = isHit() && isSword(held);
+        if (!hasVisualCustomization() && !blockhit && !spin && !hit) {
+            return;
+        }
         event.setCanceled(true);
-        renderHand(event.partialTicks, event.renderPass, blockhit, spin, stab);
+        renderHand(event.partialTicks, event.renderPass, blockhit, spin, hit);
     }
 
     private boolean isSpin() {
         return ANIMATION_SPIN.equals(animationSetting.getValue());
     }
 
-    private boolean isStab() {
-        return ANIMATION_STAB.equals(animationSetting.getValue());
+    private boolean isHit() {
+        return ANIMATION_HIT.equals(animationSetting.getValue());
+    }
+
+    /** Bow draw, eating and drinking keep vanilla's own motion, whatever the mode is. */
+    private boolean isUseAnimation(EntityPlayerSP player) {
+        if (player == null || player.getItemInUseCount() <= 0) return false;
+        ItemStack held = player.getHeldItem();
+        if (held == null) return false;
+        EnumAction action = held.getItemUseAction();
+        return action == EnumAction.BOW || action == EnumAction.EAT || action == EnumAction.DRINK;
+    }
+
+    /** True for the block-hit modes ported from Moon Client's Animations module. */
+    private boolean isMoonBlockAnimation() {
+        String mode = animationSetting.getValue();
+        return ANIMATION_V18.equals(mode) || ANIMATION_V17.equals(mode)
+                || ANIMATION_SLIDE.equals(mode) || ANIMATION_XIV.equals(mode)
+                || ANIMATION_EXHIBITION.equals(mode) || ANIMATION_OLD_EXHIBITION.equals(mode)
+                || ANIMATION_WINGY.equals(mode);
     }
 
     private boolean isSword(ItemStack stack) {
@@ -143,7 +170,7 @@ public class Viewmodel extends Module {
     @Override
     public boolean isSettingVisible(Setting setting) {
         if (setting == gripXSetting || setting == gripYSetting || setting == gripZSetting) {
-            return isStab();
+            return isHit();
         }
         return super.isSettingVisible(setting);
     }
@@ -187,7 +214,7 @@ public class Viewmodel extends Module {
     }
 
     private void renderHand(float partialTicks, int renderPass, boolean blockhit, boolean spin,
-                            boolean stab) {
+                            boolean hit) {
         GlStateManager.clear(GL11.GL_DEPTH_BUFFER_BIT);
 
         GlStateManager.matrixMode(GL11.GL_PROJECTION);
@@ -225,7 +252,7 @@ public class Viewmodel extends Module {
             mc.entityRenderer.enableLightmap();
             try {
                 if (blockhit) renderBlockhit(player, partialTicks);
-                else if (stab) renderStabItem(player, partialTicks);
+                else if (hit) renderHitItem(player, partialTicks);
                 else if (spin) renderSpinItem(player, partialTicks);
                 else renderVanillaHand(partialTicks);
             } finally {
@@ -246,49 +273,40 @@ public class Viewmodel extends Module {
         mc.getItemRenderer().renderItemInFirstPerson(partialTicks);
     }
 
+    /** Spin: one full turn for each swing, then the item comes back to rest. */
+    private void renderSpinItem(EntityPlayerSP player, float partialTicks) {
+        renderTurnedItem(player, partialTicks,
+                -player.getSwingProgress(partialTicks) * 360.0F, 0.0F);
+    }
+
     /**
-     * Renders the held item alone, rotated around its own Y axis. The outer camera and arm
+     * Renders the held item alone, turned around its own X axis. The outer camera and arm
      * transforms are vanilla's; the equip animation is skipped because the hand itself is not
      * drawn, so a fully equipped item is the correct state.
      */
-    private void renderSpinItem(EntityPlayerSP player, float partialTicks) {
+    private void renderTurnedItem(EntityPlayerSP player, float partialTicks, float angle,
+                                  float swing) {
         ItemStack stack = player.getHeldItem();
         if (stack == null) {
             renderVanillaHand(partialTicks);
             return;
         }
+        // A turning item would freeze the bow draw and the eating bob.
+        if (isUseAnimation(player)) {
+            renderVanillaHand(partialTicks);
+            return;
+        }
 
-        float pitch = player.prevRotationPitch
-                + (player.rotationPitch - player.prevRotationPitch) * partialTicks;
-        float yaw = player.prevRotationYaw
-                + (player.rotationYaw - player.prevRotationYaw) * partialTicks;
-
-        GlStateManager.pushMatrix();
-        GlStateManager.rotate(pitch, 1.0F, 0.0F, 0.0F);
-        GlStateManager.rotate(yaw, 0.0F, 1.0F, 0.0F);
-        RenderHelper.enableStandardItemLighting();
-        GlStateManager.popMatrix();
-
-        int light = mc.theWorld.getCombinedLight(new BlockPos(player.posX,
-                player.posY + (double) player.getEyeHeight(), player.posZ), 0);
-        OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit,
-                (float) (light & 65535), (float) (light >> 16));
-
-        float armPitch = player.prevRenderArmPitch
-                + (player.renderArmPitch - player.prevRenderArmPitch) * partialTicks;
-        float armYaw = player.prevRenderArmYaw
-                + (player.renderArmYaw - player.prevRenderArmYaw) * partialTicks;
-        GlStateManager.rotate((player.rotationPitch - armPitch) * 0.1F, 1.0F, 0.0F, 0.0F);
-        GlStateManager.rotate((player.rotationYaw - armYaw) * 0.1F, 0.0F, 1.0F, 0.0F);
+        beginAnimatedHold(player, partialTicks);
 
         GlStateManager.enableRescaleNormal();
         GlStateManager.pushMatrix();
         try {
             // Zero equip progress: the hand is not drawn, so the item is already in place.
-            transformFirstPersonItem(0.0F, player.getSwingProgress(partialTicks));
-            // Rise's Spin turns around X (negative, 180 degrees a second), which makes the tip
-            // trace the circle in the reference instead of turning the flat of the item.
-            GlStateManager.rotate(-spinAngle(), 1.0F, 0.0F, 0.0F);
+            transformFirstPersonItem(0.0F, swing);
+            // Like Rise's Spin, the item turns around X, so the tip traces a circle in the
+            // reference instead of turning the flat of the item.
+            GlStateManager.rotate(angle, 1.0F, 0.0F, 0.0F);
             mc.getItemRenderer().renderItem(player, stack,
                     ItemCameraTransforms.TransformType.FIRST_PERSON);
         } finally {
@@ -299,11 +317,10 @@ public class Viewmodel extends Module {
     }
 
     /**
-     * Stab: vanilla's grip with a forward thrust. The whole viewmodel, arm included, is pushed
-     * into the screen and the tip dips slightly at the peak of the swing, so the hand and sword
-     * stay together instead of the item moving out of the fist.
+     * Hit: vanilla's grip with a forward thrust. The sword alone is pushed into the screen
+     * and the tip dips slightly at the peak of the swing; the arm is hidden.
      */
-    private void renderStabItem(EntityPlayerSP player, float partialTicks) {
+    private void renderHitItem(EntityPlayerSP player, float partialTicks) {
         ItemStack stack = player.getHeldItem();
         if (stack == null || !isSword(stack)) {
             renderVanillaHand(partialTicks);
@@ -325,8 +342,6 @@ public class Viewmodel extends Module {
                 GlStateManager.rotate(-24.0F * thrust, 1.0F, 0.0F, 0.0F);
                 GlStateManager.translate(0.0F, 0.0F, -0.35F * thrust);
                 GlStateManager.translate(-pivotX, -pivotY, -pivotZ);
-
-                renderHeldArm(player, 0.0F);
 
                 GlStateManager.pushMatrix();
                 try {
@@ -374,53 +389,6 @@ public class Viewmodel extends Module {
     }
 
     /**
-     * Vanilla's empty-hand forearm, copied from ItemRenderer.renderPlayerArm. That transform is
-     * authored against the same anchor transformFirstPersonItem uses, which is exactly why the
-     * fist lands around a held item's grip; no hand-tuned scale is needed, because the arm's own
-     * model space already provides its size.
-     */
-    private void renderHeldArm(EntityPlayerSP player, float swing) {
-        if (player.isInvisible()) return;
-
-        float swingRoot = MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI);
-        float swingRootDouble = MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI * 2.0F);
-        float swingArc = MathHelper.sin(swing * (float) Math.PI);
-
-        GlStateManager.pushMatrix();
-        try {
-            GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
-            GlStateManager.translate(-0.3F * swingRoot, 0.4F * swingRootDouble, -0.4F * swingArc);
-            GlStateManager.translate(0.64F, -0.6F, -0.72F);
-            GlStateManager.rotate(45.0F, 0.0F, 1.0F, 0.0F);
-            GlStateManager.rotate(swingRoot * 70.0F, 0.0F, 1.0F, 0.0F);
-            GlStateManager.rotate(MathHelper.sin(swing * swing * (float) Math.PI) * -20.0F,
-                    0.0F, 0.0F, 1.0F);
-
-            mc.getTextureManager().bindTexture(player.getLocationSkin());
-            GlStateManager.translate(-1.0F, 3.6F, 3.5F);
-            GlStateManager.rotate(120.0F, 0.0F, 0.0F, 1.0F);
-            GlStateManager.rotate(200.0F, 1.0F, 0.0F, 0.0F);
-            GlStateManager.rotate(-135.0F, 0.0F, 1.0F, 0.0F);
-            GlStateManager.translate(5.6F, 0.0F, 0.0F);
-
-            Object render = mc.getRenderManager().getEntityRenderObject(player);
-            if (render instanceof RenderPlayer) {
-                GlStateManager.disableCull();
-                ((RenderPlayer) render).renderRightArm(player);
-                GlStateManager.enableCull();
-            }
-        } finally {
-            GlStateManager.popMatrix();
-        }
-    }
-
-    /** One turn every two seconds, independent of the framerate. */
-    private float spinAngle() {
-        long now = System.currentTimeMillis();
-        return (float) ((now % (long) SPIN_PERIOD_MS) / SPIN_PERIOD_MS * 360.0D);
-    }
-
-    /**
      * 1.7-style blockhit. Vanilla's BLOCK branch passes 0.0F into transformFirstPersonItem,
      * which freezes the sword in the block pose even while the arm is swinging. Passing the live
      * swing progress instead, with doBlockTransformations still after it, keeps the sword in the
@@ -439,10 +407,7 @@ public class Viewmodel extends Module {
         try {
             GlStateManager.pushMatrix();
             try {
-                // The sword is already raised, so the equip offset is zero. The live swing
-                // is the value vanilla drops to 0.0F in its BLOCK case.
-                transformFirstPersonItem(0.0F, player.getSwingProgress(partialTicks));
-                doBlockTransformations();
+                applyBlockhitTransform(player, partialTicks);
                 mc.getItemRenderer().renderItem(player, stack,
                         ItemCameraTransforms.TransformType.FIRST_PERSON);
             } finally {
@@ -454,13 +419,88 @@ public class Viewmodel extends Module {
         }
     }
 
+    /**
+     * The block pose. Standard keeps vanilla's swinging block, and the Moon modes replace it
+     * with the transforms from Moon Client's Animations module.
+     *
+     * <p>The sword is already raised while blocking, so the equip offset is zero. Only 1.7 asks
+     * for Moon's raised offset, which pulls the item 0.18 blocks up.</p>
+     */
+    private void applyBlockhitTransform(EntityPlayerSP player, float partialTicks) {
+        String mode = animationSetting.getValue();
+        float swing = player.getSwingProgress(partialTicks);
+
+        if (ANIMATION_V18.equals(mode)) {
+            // 1.8: the block pose with the swing frozen, so the sword stays still.
+            transformFirstPersonItem(0.0F, 0.0F);
+            doBlockTransformations();
+            return;
+        }
+        if (ANIMATION_V17.equals(mode)) {
+            // 1.7: raised by 0.3 and the live swing runs through the block pose.
+            transformFirstPersonItem(-0.3F, swing);
+            doBlockTransformations();
+            return;
+        }
+        if (ANIMATION_SLIDE.equals(mode)) {
+            float wave = MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI);
+            transformFirstPersonItem(0.0F, 0.0F);
+            doBlockTransformations();
+            GlStateManager.translate(-0.05F, 0.0F, 0.35F);
+            GlStateManager.rotate(-wave * 30.0F, -15.0F, 0.0F, 9.0F);
+            GlStateManager.rotate(-wave * 70.0F, 1.0F, -0.4F, 0.0F);
+            return;
+        }
+        if (ANIMATION_XIV.equals(mode)) {
+            float spin = MathHelper.sin(swing * swing * (float) Math.PI);
+            float arc = MathHelper.sin(swing * (float) Math.PI);
+            transformFirstPersonItem(0.0F, 0.0F);
+            doBlockTransformations();
+            GlStateManager.rotate(-spin * 20.0F, 0.0F, 1.0F, 0.0F);
+            GlStateManager.rotate(-arc * 20.0F, 0.0F, 0.0F, 1.0F);
+            GlStateManager.rotate(-arc * 80.0F, 1.0F, 0.0F, 0.0F);
+            return;
+        }
+        if (ANIMATION_EXHIBITION.equals(mode)) {
+            float wave = MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI);
+            GlStateManager.translate(-0.1F, 0.15F, 0.0F);
+            transformFirstPersonItem(0.0F, 0.0F);
+            GlStateManager.rotate(-wave * 45.0F / 1.5F, wave / 1.5F, 0.0F, 9.0F);
+            GlStateManager.rotate(-wave * 55.0F, 1.0F, wave / 2.0F, 0.0F);
+            doBlockTransformations();
+            return;
+        }
+        if (ANIMATION_OLD_EXHIBITION.equals(mode)) {
+            float wave = MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI);
+            GlStateManager.translate(-0.1F, 0.1F, 0.0F);
+            transformFirstPersonItem(0.0F, 0.0F);
+            GlStateManager.rotate(-wave * 40.0F / 2.0F, wave / 2.0F, 0.0F, 9.0F);
+            GlStateManager.rotate(-wave * 30.0F, 1.0F, wave / 2.0F, 0.0F);
+            doBlockTransformations();
+            return;
+        }
+        if (ANIMATION_WINGY.equals(mode)) {
+            float wave = MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI);
+            GlStateManager.translate(0.1F, 0.1F, 0.1F);
+            GlStateManager.rotate(-wave * 30.0F, -8.0F, -0.2F, 9.0F);
+            transformFirstPersonItem(0.0F, swing);
+            doBlockTransformations();
+            return;
+        }
+        // Standard: the live swing is the value vanilla drops to 0.0F in its BLOCK case.
+        transformFirstPersonItem(0.0F, swing);
+        doBlockTransformations();
+    }
+
     private boolean blockhittingActive() {
         if (!blockhittingSetting.getValue() || mc.thePlayer == null) return false;
         EntityPlayerSP player = mc.thePlayer;
         if (!player.isUsingItem()) return false;
         ItemStack held = player.getHeldItem();
         if (held == null || held.getItemUseAction() != EnumAction.BLOCK) return false;
-        return player.isSwingInProgress;
+        // Moon's modes hold their pose for the whole block, like Moon does. Standard only
+        // draws while the arm swings.
+        return isMoonBlockAnimation() || player.isSwingInProgress;
     }
 
     /** The transforms vanilla ItemRenderer applies before the held item, copied here. */
@@ -551,7 +591,8 @@ public class Viewmodel extends Module {
     @Override
     public String getTag() {
         if (isSpin()) return ANIMATION_SPIN;
-        if (isStab()) return ANIMATION_STAB;
+        if (isHit()) return ANIMATION_HIT;
+        if (isMoonBlockAnimation()) return animationSetting.getValue();
         return null;
     }
 

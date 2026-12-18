@@ -1,5 +1,7 @@
 package com.twocrit.module;
 
+import com.twocrit.TwoCrit;
+import com.twocrit.settings.BooleanSetting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
@@ -10,9 +12,11 @@ import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
@@ -39,15 +43,41 @@ public class KillMessage extends Module {
     private static final int KILL_WINDOW_TICKS = 100;
 
     private static final String[] MESSAGES = {
-            "lol, goofy ahh %s uses novoline",
-            "ez %s",
-            "%s is actually so bad",
-            "sit %s",
-            "%s got clapped lmao",
-            "imagine dying to twocrit, %s",
-            "nice try %s, maybe next time",
-            "go back to singleplayer %s"
+            "{target}, did you really try to bring a ghost client to an HvH? Turn your reach past 3.2 before you queue again.",
+            "Wow, {target}, did you pull that client off a YouTube MediaFire link with the password in the description?",
+            "lolCheats on top — free & open source at github.com/h4p4h4p/lolCheats",
+            "stop dying to lolCheats, {target}, make a better cfg already.",
+            "Erm, what the sigma? — github.com/h4p4h4p/lolCheats.",
+            "Nice paid client {target}, go clone h4p4h4p/lolCheats and take notes.",
+            "lolcheats by AL3XMABAH0 > whatever pasted jar {target} is running.",
+            "You just got folded by a free client, get lolCheats now for free.",
+            "Losing on 2020 Watchdog with a paid client? Config issue, {target}",
+            "{target}, log off, delete your .minecraft folder, and stop donating free wins to me.",
+            "Don't buy Augustus and try to beat me {target}, lolCheats is free.",
+            "Paste Paste Paste Paste Paste, good job {target} at pasting. Now get lolCheats already.",
+            "{target}, your client is so bad even legit players could beat you."
     };
+
+    /** Special toggle messages; only these are used while Special is on. */
+    private static final String[] SPECIAL_MESSAGES = {
+            "Heh, it's my Aura!",
+            "Heh, it's my Scaffold!",
+            "Blingo blizzard!",
+            "{random_module}!!",
+            "Ten feet 20 the lolCheats man, is waiting for a good config, straightening Aura without a plan, like the every hour.",
+            "Uuuu, I think you just died!",
+            "You're dead, mew~"
+    };
+
+    /** Secret built-in messages; they apply even when Special is off. */
+    private static final String SECRET_BILLIONAIRE = "The_Bi11iona1re";
+    private static final String SECRET_BRAYHAX = "BrayHax";
+    private static final String SECRET_BILLIONAIRE_MESSAGE =
+            "Wow The_Bi11iona1re, you are so bad I made this custom message for you. Log out, delete Minecraft and go back to Roblox. GG, no re";
+    private static final String SECRET_BRAYHAX_MESSAGE =
+            "You died to a free client, BrayHax. I made this custom message for you. Please go back to Steal a Brainrot, ok?";
+
+    private final BooleanSetting specialSetting = new BooleanSetting("Special", false);
 
     private final Minecraft mc = Minecraft.getMinecraft();
     private final Random random = new Random();
@@ -57,11 +87,13 @@ public class KillMessage extends Module {
     private final Map<String, Boolean> deadPlayers = new HashMap<>();
     private World world;
     private int lastMessageIndex = -1;
+    private int lastSpecialIndex = -1;
     /** Echo of the last line we sent, so it cannot be matched as someone else's kill. */
     private String lastSentMessage;
 
     public KillMessage() {
         super("KillMessage", Category.COMBAT);
+        settings.add(specialSetting);
         MinecraftForge.EVENT_BUS.register(this);
     }
 
@@ -152,14 +184,54 @@ public class KillMessage extends Module {
         hitTicks.entrySet().removeIf(entry -> now - entry.getValue() > KILL_WINDOW_TICKS);
     }
 
-    /** Sends a random message, avoiding the same one twice in a row. */
+    /** Sends the secret message for its victim, or a random message from the active pool. */
     private void sendKillMessage(String name) {
-        int index = random.nextInt(MESSAGES.length);
-        if (MESSAGES.length > 1 && index == lastMessageIndex) {
-            index = (index + 1 + random.nextInt(MESSAGES.length - 1)) % MESSAGES.length;
+        String secret = secretMessage(name);
+        if (secret != null) {
+            queueMessage(secret);
+            return;
         }
-        lastMessageIndex = index;
-        String message = String.format(MESSAGES[index], name);
+        boolean special = specialSetting.getValue();
+        String[] pool = special ? SPECIAL_MESSAGES : MESSAGES;
+        int last = special ? lastSpecialIndex : lastMessageIndex;
+        int index = random.nextInt(pool.length);
+        if (pool.length > 1 && index == last) {
+            index = (index + 1 + random.nextInt(pool.length - 1)) % pool.length;
+        }
+        if (special) {
+            lastSpecialIndex = index;
+        } else {
+            lastMessageIndex = index;
+        }
+        String message = pool[index].replace("{target}", name)
+                .replace("{random_module}", randomModuleName());
+        queueMessage(message);
+    }
+
+    /** Secret messages are keyed to the exact victim name and ignore the Special toggle. */
+    private static String secretMessage(String name) {
+        if (SECRET_BILLIONAIRE.equalsIgnoreCase(name)) return SECRET_BILLIONAIRE_MESSAGE;
+        if (SECRET_BRAYHAX.equalsIgnoreCase(name)) return SECRET_BRAYHAX_MESSAGE;
+        return null;
+    }
+
+    /** Picks an enabled module name for {random_module}, avoiding KillMessage itself. */
+    private String randomModuleName() {
+        if (TwoCrit.INSTANCE == null || TwoCrit.INSTANCE.moduleManager == null) {
+            return "lolCheats";
+        }
+        List<String> enabled = new ArrayList<>();
+        List<String> all = new ArrayList<>();
+        for (Module module : TwoCrit.INSTANCE.moduleManager.getModules()) {
+            if (module == this || module.getName() == null) continue;
+            all.add(module.getName());
+            if (module.isEnabled()) enabled.add(module.getName());
+        }
+        List<String> pool = enabled.isEmpty() ? all : enabled;
+        return pool.isEmpty() ? "lolCheats" : pool.get(random.nextInt(pool.size()));
+    }
+
+    private void queueMessage(String message) {
         lastSentMessage = message;
         // The chat event can arrive on the network thread; send on the client thread.
         mc.addScheduledTask(() -> {
@@ -196,6 +268,7 @@ public class KillMessage extends Module {
         hitTicks.clear();
         deadPlayers.clear();
         lastMessageIndex = -1;
+        lastSpecialIndex = -1;
         lastSentMessage = null;
     }
 
