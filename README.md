@@ -1,6 +1,6 @@
-Yes, this client is sorta skidded with AI, but it does contain its own features, and was mostly coded by me, and AI did the visuals.
+Bypasses are mid. Use at your own risk (or wait until a good update)
 
-
+Thank Deepseek for visuals
 
 ## Building
 
