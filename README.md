@@ -1,6 +1,6 @@
-![Static Badge](https://img.shields.io/badge/lolcheats-ontop-orange)
+Yes, this client is sorta skidded. But it does contain its own features.
 
-lolcheats by AL3XMABAH0
+
 
 ## Building
 
