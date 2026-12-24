@@ -1,4 +1,4 @@
-Yes, this client is sorta skidded. But it does contain its own features.
+Yes, this client is sorta skidded with AI, but it does contain its own features, and was mostly coded by me, and AI did the visuals.
 
 
 
