@@ -1,11 +1,3 @@
-# opensources
-
-all of the sources i used.
-dw gradle is built to not touch this
-
-every file was fetched from the raw GitHub URL of the commit listed below, so the copies can be
-diffed against upstream at any time.
-
 ## FreeLook
 
 `src/main/java/com/potassium/module/FreeLook.java` is based on the first project, with the camera
