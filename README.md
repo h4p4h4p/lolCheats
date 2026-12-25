@@ -1,6 +1,6 @@
 Bypasses are mid. Use at your own risk (or wait until a good update)
 
-Thank Deepseek for visuals, holy. I couldn't make a good UI design if I tried
+Thank FreeBuff for visuals, holy. I couldn't make a good UI design if I tried
 
 ## Building
 
